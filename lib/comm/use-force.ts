@@ -7,6 +7,19 @@ import type {
 } from './types';
 import { DEFAULT_FORCE_STATE } from './types';
 import * as ForceService from './force-service';
+import { isMockForceEnabled } from './mock-force-flag';
+
+/** 浏览器模拟模式下用 mock 事件总线，Tauri 下用真实 listen */
+async function subscribe<T>(
+  event: string,
+  handler: (event: { payload: T }) => void
+): Promise<UnlistenFn> {
+  if (isMockForceEnabled()) {
+    const { mockListen } = await import('./mock-force');
+    return mockListen(event, handler as (e: { payload: unknown }) => void);
+  }
+  return listen<T>(event, handler);
+}
 
 export type ForceStates = Record<ForceChannel, ForceChannelState>;
 
@@ -35,7 +48,7 @@ export function useForce() {
 
     const setup = async () => {
       try {
-        const unlistenData = await listen<ForceDataEvent>('force-data', (event) => {
+        const unlistenData = await subscribe<ForceDataEvent>('force-data', (event) => {
           if (!mounted) return;
           const { channel, data } = event.payload;
           setStates((prev) => ({
@@ -48,13 +61,13 @@ export function useForce() {
           }));
         });
 
-        const unlistenConn = await listen<ForceConnectionEvent>('force-connection-changed', (event) => {
+        const unlistenConn = await subscribe<ForceConnectionEvent>('force-connection-changed', (event) => {
           if (!mounted) return;
           const { channel, state } = event.payload;
           setStates((prev) => ({ ...prev, [channel]: state }));
         });
 
-        const unlistenDebug = await listen<{ channel: ForceChannel; message: string }>(
+        const unlistenDebug = await subscribe<{ channel: ForceChannel; message: string }>(
           'force-debug',
           (event) => {
             if (!mounted) return;
@@ -66,7 +79,7 @@ export function useForce() {
           }
         );
 
-        const unlistenAngle = await listen<{
+        const unlistenAngle = await subscribe<{
           channel: ForceChannel;
           angleX: number;
           angleY: number;
@@ -79,7 +92,7 @@ export function useForce() {
           }));
         });
 
-        const unlistenSwitch = await listen<{
+        const unlistenSwitch = await subscribe<{
           channel: ForceChannel;
           state: { relay: number; immediate: boolean; on: boolean; delaySecs: number };
         }>('switch-state', (event) => {
