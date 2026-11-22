@@ -242,7 +242,9 @@ async function zero(channel: ForceChannel): Promise<void> {
   if (!rt) throw new Error(`未知通道: ${channel}`);
   if (!rt.state.isConnected) throw new Error(`通道 ${channel} 未连接`);
   rt.zeroN = rt.lastRawN;
-  debug(channel, 'TX → AA 01 03 08 A6 01 07 00（零点校准，模拟）');
+  const addr = channel === 'B' ? '02' : channel === 'TORQUE' ? '03' : '01';
+  const xor = channel === 'B' ? 'A7' : channel === 'TORQUE' ? 'A6' : 'A4';
+  debug(channel, `TX → AA 01 ${addr} 08 ${xor} 01 07 00（零点校准，模拟）`);
   debug(channel, `RX ← 清零完成，基准 ${rt.zeroN.toFixed(3)} N`);
 }
 

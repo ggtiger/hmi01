@@ -1119,17 +1119,21 @@ impl ForceManager {
     }
 
     /// 零点校准（清零）
+    ///
+    /// 0xAA 帧第 3 字节是模块编号：踏板 A=01、踏板 B=02、转向力=03。
     pub async fn zero_calibration(&self, channel: &str) -> Result<(), String> {
-        let cmd = scale_protocol::build_zero_command();
+        let cmd = scale_protocol::build_zero_command(scale_protocol::channel_address(channel));
         self.write_to_device(channel, &cmd).await
     }
 
     /// 恢复出厂设置（DSX_weight_01 手册：Modbus RTU 写寄存器 0x00FE = 1）
     ///
-    /// 帧：`01 06 00 FE 00 01 [CRC16 L] [CRC16 H]`
+    /// 帧：`<编号> 06 00 FE 00 01 [CRC16 L] [CRC16 H]`
+    /// 编号与 0xAA 帧一致：A=01、B=02、转向力=03。
     /// 恢复后设备的零点/砝码标定/参数回到出厂值，建议重新连接并重新标定。
     pub async fn factory_reset(&self, channel: &str) -> Result<(), String> {
-        let mut frame: Vec<u8> = vec![0x01, 0x06, 0x00, 0xFE, 0x00, 0x01];
+        let addr = scale_protocol::channel_address(channel);
+        let mut frame: Vec<u8> = vec![addr, 0x06, 0x00, 0xFE, 0x00, 0x01];
         let crc = tilt_protocol::crc16_modbus(&frame);
         frame.push((crc & 0xFF) as u8);
         frame.push((crc >> 8) as u8);
@@ -1138,7 +1142,10 @@ impl ForceManager {
 
     /// 砝码标定（校准）
     pub async fn weight_calibration(&self, channel: &str, weight_g: u32) -> Result<(), String> {
-        let cmd = scale_protocol::build_calibrate_command(weight_g);
+        let cmd = scale_protocol::build_calibrate_command(
+            scale_protocol::channel_address(channel),
+            weight_g,
+        );
         self.write_to_device(channel, &cmd).await
     }
 

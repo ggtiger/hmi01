@@ -203,14 +203,27 @@ pub fn parse_scale_stream(buf: &[u8]) -> Result<Option<(ScaleFrame, usize)>, (us
     }
 }
 
+/// 力值模块编号地址（帧内 `AA 01 <编号> ...` 的第 3 字节）
+///
+/// 现场配置：踏板 A = 01、踏板 B = 02、转向力(TORQUE) = 03。
+/// 板载力值模块与转向力模块协议一致，仅编号不同。
+pub fn channel_address(channel: &str) -> u8 {
+    match channel.to_uppercase().as_str() {
+        "B" => 0x02,
+        "TORQUE" => 0x03,
+        _ => 0x01,
+    }
+}
+
 /// 构建零点校准命令
 ///
-/// 发送帧: AA 01 03 08 A6 01 07 00
-pub fn build_zero_command() -> Vec<u8> {
+/// 发送帧: AA 01 <模块编号> 08 [XOR] 01 07 00
+/// 例：转向力(03) → `AA 01 03 08 A6 01 07 00`；踏板 A(01) → `AA 01 01 08 A4 01 07 00`
+pub fn build_zero_command(module_addr: u8) -> Vec<u8> {
     let mut cmd = vec![
         FRAME_HEADER, // 帧头
-        0x01,         // 目的地址
-        0x03,         // 源地址
+        0x01,         // 源地址（上位机）
+        module_addr,  // 目的地址（模块编号）
         0x08,         // 总长度
         0x00,         // XOR 校验（占位）
         0x01,         // 参数长度
@@ -223,13 +236,13 @@ pub fn build_zero_command() -> Vec<u8> {
 
 /// 构建砝码标定命令
 ///
-/// 帧格式: AA 01 03 0C [XOR] 05 09 00 00 00 [重量4字节大端]
-pub fn build_calibrate_command(weight_g: u32) -> Vec<u8> {
+/// 帧格式: AA 01 <模块编号> 0C [XOR] 05 09 00 00 00 [重量4字节大端]
+pub fn build_calibrate_command(module_addr: u8, weight_g: u32) -> Vec<u8> {
     let weight_bytes = weight_g.to_be_bytes();
     let mut cmd = vec![
         FRAME_HEADER,     // 帧头
-        0x01,             // 目的地址
-        0x03,             // 源地址
+        0x01,             // 源地址（上位机）
+        module_addr,      // 目的地址（模块编号）
         0x0C,             // 总长度 12
         0x00,             // XOR 校验（占位）
         0x05,             // 参数长度
@@ -250,17 +263,36 @@ mod tests {
 
     #[test]
     fn test_build_zero_command() {
-        let cmd = build_zero_command();
+        let cmd = build_zero_command(0x03);
         assert_eq!(cmd[0], FRAME_HEADER);
+        assert_eq!(cmd[2], 0x03);
         assert_eq!(cmd[6], METHOD_ZERO_CAL);
         assert_eq!(cmd.len(), 8);
+        // 转向力编号 03 的文档向量
+        assert_eq!(cmd, vec![0xAA, 0x01, 0x03, 0x08, 0xA6, 0x01, 0x07, 0x00]);
         // 验证 XOR 校验正确
         assert_eq!(cmd[4], calculate_xor(&cmd));
     }
 
+    /// 通道编号：踏板 A=01、踏板 B=02、转向力=03
+    #[test]
+    fn test_channel_address() {
+        assert_eq!(channel_address("A"), 0x01);
+        assert_eq!(channel_address("B"), 0x02);
+        assert_eq!(channel_address("TORQUE"), 0x03);
+        assert_eq!(channel_address("torque"), 0x03);
+        // 踏板 A/B 清零帧地址字节不同、XOR 同步
+        let a = build_zero_command(channel_address("A"));
+        let b = build_zero_command(channel_address("B"));
+        assert_eq!(&a[..4], &[0xAA, 0x01, 0x01, 0x08]);
+        assert_eq!(&b[..4], &[0xAA, 0x01, 0x02, 0x08]);
+        assert_eq!(a[4], calculate_xor(&a));
+        assert_eq!(b[4], calculate_xor(&b));
+    }
+
     #[test]
     fn test_build_calibrate_command_500g() {
-        let cmd = build_calibrate_command(500);
+        let cmd = build_calibrate_command(0x03, 500);
         assert_eq!(cmd[0], FRAME_HEADER);
         assert_eq!(cmd[6], METHOD_WEIGHT_CAL);
         assert_eq!(cmd.len(), 12);
