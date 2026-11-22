@@ -931,52 +931,79 @@ impl ForceManager {
                 continue;
             }
 
-            match scale_protocol::parse_scale_frame(&notification.value) {
-                Ok(frame) => {
-                    let data: ScaleData = frame.into();
-                    let now = Instant::now();
-                    if now.duration_since(last_emit) >= throttle {
-                        {
-                            let mut guard = channels.lock().await;
-                            if let Some(inner) = guard.get_mut(&channel) {
+            // A/B/TORQUE 通道：0xAA 力值帧流解析（BLE 透传可能分帧/粘包，用缓冲重组）
+            //
+            // 关键：力值帧 23 字节，MTU=23 时单次通知只有 20 字节，必须跨通知重组，
+            // 否则每包都以「数据长度不足」失败 —— 表现为连接成功但一直收不到力值。
+            let mut parsed_data: Option<ScaleData> = None;
+            {
+                let mut guard = channels.lock().await;
+                if let Some(inner) = guard.get_mut(&channel) {
+                    inner.rx_buf.extend_from_slice(&notification.value);
+                    // 异常流保护：只保留末尾足够重组一帧的字节
+                    if inner.rx_buf.len() > 512 {
+                        let l = inner.rx_buf.len();
+                        inner.rx_buf.drain(..l - 64);
+                    }
+                    loop {
+                        match scale_protocol::parse_scale_stream(&inner.rx_buf) {
+                            Ok(Some((frame, consumed))) => {
+                                inner.rx_buf.drain(..consumed.min(inner.rx_buf.len()));
+                                let data: ScaleData = frame.into();
                                 inner.latest = Some(data.clone());
                                 if data.weight_n > inner.max_n {
                                     inner.max_n = data.weight_n;
                                 }
+                                parsed_data = Some(data);
+                            }
+                            Ok(None) => break,
+                            Err((dropped, msg)) => {
+                                let dropped = dropped.min(inner.rx_buf.len());
+                                if dropped == 0 {
+                                    break;
+                                }
+                                let raw: Vec<u8> = inner.rx_buf.drain(..dropped).collect();
+                                log::warn!(
+                                    "[Force:{}] 力值流丢弃 {} 字节: {}",
+                                    channel, dropped, msg
+                                );
+                                // 诊断事件（节流 1s）：前端可见设备实际发送的数据
+                                let now = Instant::now();
+                                if now.duration_since(last_emit)
+                                    >= std::time::Duration::from_millis(1000)
+                                {
+                                    let hex: Vec<String> =
+                                        raw.iter().take(16).map(|b| format!("{:02X}", b)).collect();
+                                    let _ = app.emit(
+                                        "force-debug",
+                                        serde_json::json!({
+                                            "channel": channel,
+                                            "message": format!(
+                                                "收到 {} 字节但非有效帧（{}）: {}——可能不是力值模块",
+                                                notification.value.len(),
+                                                msg,
+                                                hex.join(" ")
+                                            ),
+                                        }),
+                                    );
+                                    last_emit = now;
+                                }
                             }
                         }
-                        let _ = app.emit(
-                            "force-data",
-                            ForceDataEvent {
-                                channel: channel.clone(),
-                                data,
-                            },
-                        );
-                        last_emit = now;
                     }
                 }
-                Err(e) => {
-                    log::error!(
-                        "[Force:{}] 帧解析失败: {}, 原始数据: {:02X?}",
-                        channel, e, &notification.value
+            }
+            if let Some(data) = parsed_data {
+                let now = Instant::now();
+                if now.duration_since(last_emit) >= throttle {
+                    let _ = app.emit(
+                        "force-data",
+                        ForceDataEvent {
+                            channel: channel.clone(),
+                            data,
+                        },
                     );
-                    // 诊断事件（节流 1s）：前端可见设备实际发送的数据
-                    let now = Instant::now();
-                    if now.duration_since(last_emit) >= std::time::Duration::from_millis(1000) {
-                        let _ = app.emit(
-                            "force-debug",
-                            serde_json::json!({
-                                "channel": channel,
-                                "message": format!(
-                                    "收到 {} 字节但非有效帧（{}）: {:02X?}——可能不是力值模块",
-                                    notification.value.len(),
-                                    e,
-                                    &notification.value[..notification.value.len().min(16)]
-                                ),
-                            }),
-                        );
-                        last_emit = now;
-                    }
+                    last_emit = now;
                 }
             }
         }

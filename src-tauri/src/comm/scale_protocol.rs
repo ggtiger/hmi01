@@ -159,6 +159,50 @@ pub fn parse_scale_frame(data: &[u8]) -> Result<ScaleFrame, ScaleError> {
     })
 }
 
+/// 从通知缓冲中解析一帧力值帧（处理 BLE 透传的**分帧/粘包**）。
+///
+/// WCH/nRF52 透传模块在 MTU=23 时单次通知只有 20 字节，而力值帧是 23 字节，
+/// 必然被拆成 20+3；也可能一次通知带多帧。这里用与 STEER 相同的流式策略：
+///
+/// 返回：
+/// - `Ok(None)`：缓冲不足一帧（等待续传）
+/// - `Ok(Some(frame, consumed))`：解析成功，consumed 含帧头前的噪声字节
+/// - `Err((dropped, msg))`：该段无法成帧，调用方应丢弃 `dropped` 字节后重试
+pub fn parse_scale_stream(buf: &[u8]) -> Result<Option<(ScaleFrame, usize)>, (usize, String)> {
+    // 帧头前可能有噪声（如模块配置应答），先定位 0xAA
+    let start = match buf.iter().position(|&b| b == FRAME_HEADER) {
+        Some(i) => i,
+        None => return Err((buf.len(), "未找到 0xAA 帧头".to_string())),
+    };
+    let f = &buf[start..];
+
+    // 需要至少 4 字节才能读到总长度字段
+    if f.len() < 4 {
+        if start > 0 {
+            return Err((start, "丢弃帧头前噪声".to_string()));
+        }
+        return Ok(None);
+    }
+
+    let total_len = f[3] as usize;
+    // 力值帧长度合理范围：8（校准命令最小）~ 64（防异常长度拖死缓冲）
+    if !(8..=64).contains(&total_len) {
+        return Err((start + 1, format!("非法帧长度: {}", total_len)));
+    }
+    if f.len() < total_len {
+        // 不足一帧：帧头前若有噪声先丢弃，避免噪声一直卡在缓冲头部
+        if start > 0 {
+            return Err((start, "丢弃帧头前噪声".to_string()));
+        }
+        return Ok(None);
+    }
+
+    match parse_scale_frame(&f[..total_len]) {
+        Ok(frame) => Ok(Some((frame, start + total_len))),
+        Err(e) => Err((start + 1, e.to_string())),
+    }
+}
+
 /// 构建零点校准命令
 ///
 /// 发送帧: AA 01 03 08 A6 01 07 00
@@ -257,5 +301,98 @@ mod tests {
         let data: ScaleData = frame.into();
         assert!((data.weight_g - 981.27).abs() < 0.01);
         assert!((data.weight_n - 9.6228).abs() < 0.001);
+    }
+
+    // ============ 流式解析（BLE 分帧/粘包） ============
+
+    /// 构造一帧合法的 23 字节力值上报帧
+    fn make_frame(weight_raw: i64) -> Vec<u8> {
+        let mut frame = vec![0u8; 23];
+        frame[0] = FRAME_HEADER;
+        frame[1] = 0x03;
+        frame[2] = 0x01;
+        frame[3] = 23; // 总长度
+        frame[5] = 0x0D; // 参数长度（解析不校验）
+        frame[6] = METHOD_WEIGHT_DATA;
+        frame[7] = 0x01; // 模块 ID
+        frame[8..12].copy_from_slice(&(-493i32).to_be_bytes());
+        frame[12..20].copy_from_slice(&weight_raw.to_be_bytes());
+        frame[20] = 0x01; // 状态
+        frame[21..23].copy_from_slice(&1000u16.to_be_bytes());
+        let xor = calculate_xor(&frame);
+        frame[4] = xor;
+        frame
+    }
+
+    /// 整帧一次到达
+    #[test]
+    fn test_scale_stream_full_frame() {
+        let frame = make_frame(981_270);
+        let (parsed, consumed) = parse_scale_stream(&frame).unwrap().expect("should parse");
+        assert_eq!(consumed, 23);
+        assert_eq!(parsed.weight_raw, 981_270);
+    }
+
+    /// 关键回归：MTU=23 时 23 字节帧被拆成 20+3，必须能重组
+    #[test]
+    fn test_scale_stream_fragmented_20_3() {
+        let frame = make_frame(981_270);
+        let (first, rest) = frame.split_at(20);
+        // 第一包不足一帧 → 等待续传
+        assert!(parse_scale_stream(first).unwrap().is_none());
+        let mut buf = first.to_vec();
+        buf.extend_from_slice(rest);
+        let (parsed, consumed) = parse_scale_stream(&buf).unwrap().expect("should parse after reassembly");
+        assert_eq!(consumed, 23);
+        assert_eq!(parsed.weight_raw, 981_270);
+    }
+
+    /// 一次通知粘两帧：第一帧解析后剩余缓冲仍可继续解析第二帧
+    #[test]
+    fn test_scale_stream_two_frames() {
+        let mut buf = make_frame(1000);
+        buf.extend_from_slice(&make_frame(2000));
+        let (first, consumed) = parse_scale_stream(&buf).unwrap().expect("first");
+        assert_eq!(consumed, 23);
+        assert_eq!(first.weight_raw, 1000);
+        let (second, consumed2) = parse_scale_stream(&buf[consumed..]).unwrap().expect("second");
+        assert_eq!(consumed2, 23);
+        assert_eq!(second.weight_raw, 2000);
+    }
+
+    /// 帧头前夹带噪声（模块配置帧/串口杂散字节）
+    #[test]
+    fn test_scale_stream_prefix_noise() {
+        let mut buf = vec![0x88, 0x07, 0x00, 0xFF, 0x12];
+        buf.extend_from_slice(&make_frame(500_000));
+        let (parsed, consumed) = parse_scale_stream(&buf).unwrap().expect("should parse");
+        assert_eq!(consumed, buf.len());
+        assert_eq!(parsed.weight_raw, 500_000);
+    }
+
+    /// XOR 错误的帧丢弃后不阻塞后续正常帧
+    #[test]
+    fn test_scale_stream_bad_xor() {
+        let mut bad = make_frame(1000);
+        bad[4] ^= 0xFF;
+        let mut buf = bad;
+        buf.extend_from_slice(&make_frame(2000));
+        let mut offset = 0;
+        let mut parsed_weight = None;
+        loop {
+            match parse_scale_stream(&buf[offset..]) {
+                Ok(Some((f, consumed))) => {
+                    parsed_weight = Some(f.weight_raw);
+                    offset += consumed;
+                    break;
+                }
+                Ok(None) => break,
+                Err((dropped, _)) => {
+                    assert!(dropped >= 1);
+                    offset += dropped;
+                }
+            }
+        }
+        assert_eq!(parsed_weight, Some(2000));
     }
 }
