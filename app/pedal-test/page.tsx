@@ -145,6 +145,13 @@ export default function PedalTestPage() {
     }
   }
 
+  /** 设置推出距离（参考调试台：显式按钮下发 PEDAL SET PUSH_DIST，范围 0–500mm） */
+  const applyPushDist = () => {
+    const v = Number(work.params.pushDist)
+    if (!Number.isFinite(v) || v < 0 || v > 500) return
+    run(() => actions.pedalSet(workSide, 'PUSH_DIST', String(v)))
+  }
+
   const toggleTest = () =>
     run(async () => {
       if (work.phase === 'idle') {
@@ -370,39 +377,28 @@ export default function PedalTestPage() {
                     <input
                       value={work.params.pushDist}
                       onChange={(e) => setParam(workSide, 'pushDist', e.target.value)}
-                      onBlur={() => {
-                        if (work.params.pushDist) actions.pedalSet(workSide, 'PUSH_DIST', work.params.pushDist).catch(() => {})
-                      }}
+                      disabled={!connected}
                       className="pedal-ctrl-input w-[84px] !pr-7 text-center"
                       inputMode="decimal"
                       placeholder="mm"
+                      title={t9n('推出距离 0–500 mm')}
                     />
                     <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">mm</span>
                   </div>
+                  <button
+                    onClick={applyPushDist}
+                    disabled={!connected || busy}
+                    className="pedal-ctrl-btn"
+                    title={t9n('推出距离 0–500 mm')}
+                  >
+                    {t9n('设置推出距离')}
+                  </button>
                   <button onClick={() => run(() => actions.pedalPushStart(workSide))} disabled={!connected || busy} className="glass-btn primary !h-9 !px-3 !text-[11.5px]">
                     {t9n('启动加载')}
                   </button>
                   <button onClick={() => run(() => actions.motorHome(workSide === 'A' ? 'PUSH_A' : 'PUSH_B'))} disabled={!connected || busy} className="pedal-ctrl-btn">
                     {t9n('推杆回零')}
                   </button>
-                  <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-[rgba(15,80,120,.18)] bg-white shadow-[0_2px_8px_rgba(31,86,130,.06)]">
-                    <button
-                      onClick={() => run(() => actions.motorMove(workSide === 'A' ? 'PUSH_A' : 'PUSH_B', -1.0))}
-                      disabled={!connected || busy}
-                      className="h-9 w-9 text-[15px] text-slate-600 transition-colors hover:bg-[#f5fbfe] disabled:opacity-40"
-                      aria-label="推杆微调 -1"
-                    >
-                      −
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.motorMove(workSide === 'A' ? 'PUSH_A' : 'PUSH_B', 1.0))}
-                      disabled={!connected || busy}
-                      className="h-9 w-9 border-l border-[rgba(15,80,120,.12)] text-[15px] text-slate-600 transition-colors hover:bg-[#f5fbfe] disabled:opacity-40"
-                      aria-label="推杆微调 +1"
-                    >
-                      ＋
-                    </button>
-                  </div>
                 </div>
 
                 <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
