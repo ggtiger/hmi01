@@ -16,7 +16,10 @@
  *   QINIU_S3_BUCKET       可选，七牛 S3 API 实际源 bucket；不填则等于 QINIU_BUCKET
  *   QINIU_CDN_BASE        例如 https://o09u11p5v.qnssl.com/hmi
  *   QINIU_S3_ENDPOINT     默认 https://s3.cn-east-1.qiniucs.com
+ *   QINIU_S3_ENDPOINT_FALLBACK  可选，备用端点（逗号分隔）；不填时自动尝试 s3-cn-east-1 连字符写法
  *   QINIU_S3_REGION       默认 cn-east-1
+ *   QINIU_UPLOAD_TIMEOUT_MS  单次上传超时，默认 600000（10 分钟）；避开 fetch 固定 5 分钟超时
+ *   QINIU_UPLOAD_RETRIES     每个端点上传重试次数，默认 2
  *
  * CDN key 结构：
  *   <CDN_BASE 的 path>/releases/<version>/<asset>
@@ -26,6 +29,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import http from 'node:http'
+import https from 'node:https'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -93,10 +98,69 @@ function encodeS3Path(value) {
     .join('/')
 }
 
-async function uploadS3(file, key, cfg) {
-  const body = fs.readFileSync(file)
-  const bodyHash = sha256Hex(body)
-  const endpoint = new URL(cfg.endpoint)
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function numberEnv(name, fallback) {
+  const value = Number(process.env[name])
+  return Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+function describeError(err) {
+  if (!(err instanceof Error)) return String(err)
+  const cause = err.cause
+  const causeText = cause ? `（cause: ${cause.code || cause.message || String(cause)}）` : ''
+  return `${err.message}${causeText}`
+}
+
+class S3HttpError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.name = 'S3HttpError'
+    this.status = status
+  }
+}
+
+/**
+ * 直接用 node:http(s) 发请求，绕开 undici fetch 固定 300s 的 headersTimeout。
+ * 跨境上传大文件时 fetch 会恰好在 5 分钟处抛 `fetch failed`，导致 CDN 同步中断。
+ */
+function httpRequest(url, { method = 'GET', headers = {}, body = null, timeoutMs = 600000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url)
+    const transport = target.protocol === 'http:' ? http : https
+    const req = transport.request(target, { method, headers, agent: false }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }))
+      res.on('error', reject)
+    })
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`${method} ${target.host} 请求超时（${Math.round(timeoutMs / 1000)}s）`))
+    })
+    req.on('error', reject)
+    if (body) req.write(body)
+    req.end()
+  })
+}
+
+function s3Endpoints(cfg) {
+  const explicit = (process.env.QINIU_S3_ENDPOINT_FALLBACK || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const candidates = [cfg.endpoint, ...explicit]
+  if (!explicit.length) {
+    // 七牛文档只写了点号写法，rclone 等工具用的是连字符写法；两个域名指向同一套网关，互为兜底
+    const alternate = cfg.endpoint.replace('//s3.cn-', '//s3-cn-')
+    if (alternate !== cfg.endpoint) candidates.push(alternate)
+  }
+  return [...new Set(candidates.map((item) => item.replace(/\/+$/, '')))]
+}
+
+async function uploadS3Once(key, cfg, endpointUrl, body, bodyHash) {
+  const endpoint = new URL(endpointUrl)
   const canonicalUri = `/${cfg.bucket}/${encodeS3Path(key)}`
   const host = endpoint.host
   const now = new Date()
@@ -117,21 +181,54 @@ async function uploadS3(file, key, cfg) {
   const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex')
   const authorization = `AWS4-HMAC-SHA256 Credential=${cfg.accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
 
-  const url = `${cfg.endpoint.replace(/\/+$/, '')}${canonicalUri}`
-  const res = await fetch(url, {
+  const url = `${endpointUrl}${canonicalUri}`
+  const res = await httpRequest(url, {
     method: 'PUT',
     headers: {
       ...headers,
       Authorization: authorization,
       'Content-Type': 'application/octet-stream',
+      'Content-Length': body.length,
     },
     body,
+    timeoutMs: numberEnv('QINIU_UPLOAD_TIMEOUT_MS', 600000),
   })
-  const text = await res.text()
-  if (!res.ok) {
-    throw new Error(`S3 上传失败 ${key}: HTTP ${res.status} ${text.slice(0, 500)}`)
+  if (res.status < 200 || res.status >= 300) {
+    throw new S3HttpError(`S3 上传失败 ${key}: HTTP ${res.status} ${res.text.slice(0, 500)}`, res.status)
   }
-  return text
+  return res.text
+}
+
+function isRetryableS3Error(err) {
+  if (err instanceof S3HttpError) return err.status >= 500 || err.status === 429
+  return true
+}
+
+async function uploadS3(file, key, cfg) {
+  const body = fs.readFileSync(file)
+  const bodyHash = sha256Hex(body)
+  const attempts = Math.max(1, Math.floor(numberEnv('QINIU_UPLOAD_RETRIES', 2)))
+  const endpoints = s3Endpoints(cfg)
+  let lastError
+  for (const endpoint of endpoints) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      console.log(
+        `[cdn] 上传 ${path.basename(file)}（${(body.length / 1024 / 1024).toFixed(1)} MB）-> ${endpoint}，第 ${attempt}/${attempts} 次`,
+      )
+      try {
+        return await uploadS3Once(key, cfg, endpoint, body, bodyHash)
+      } catch (err) {
+        lastError = err
+        console.warn(`[cdn] 上传失败: ${describeError(err)}`)
+        if (!isRetryableS3Error(err)) throw err
+        if (attempt < attempts) await sleep(3000 * attempt)
+      }
+    }
+    if (endpoint !== endpoints[endpoints.length - 1]) {
+      console.warn(`[cdn] 端点 ${endpoint} 不可用，切换备用端点重试`)
+    }
+  }
+  throw lastError
 }
 
 function cdnConfig() {
@@ -190,8 +287,8 @@ async function healthcheck(cfg) {
     fs.rmSync(tmp, { force: true })
   }
   const url = `${cfg.base}/.healthcheck`
-  const res = await fetch(`${url}?t=${Date.now()}`)
-  if (!res.ok) throw new Error(`CDN 读取失败 ${url}: HTTP ${res.status}`)
+  const res = await httpRequest(`${url}?t=${Date.now()}`, { timeoutMs: 60000 })
+  if (res.status < 200 || res.status >= 300) throw new Error(`CDN 读取失败 ${url}: HTTP ${res.status}`)
   console.log(`[cdn] healthcheck OK: ${url}`)
 }
 
@@ -296,7 +393,7 @@ const invokedDirectly =
 
 if (invokedDirectly) {
   main().catch((err) => {
-    console.error('[cdn] 失败:', err instanceof Error ? err.message : err)
+    console.error('[cdn] 失败:', describeError(err))
     process.exit(1)
   })
 }

@@ -1,0 +1,79 @@
+name: Sync Release to CDN
+
+# 手动把已存在的 GitHub Release 资产重新同步到七牛 CDN。
+# 使用场景：发布流程在 “Sync assets and latest.json to Qiniu CDN” 步骤失败，
+# Release 仍停在 Draft；修复脚本后无需重新构建安装包，单独重跑本工作流即可补同步并发布。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要同步的 Release tag（如 v0.1.4）'
+        required: true
+        type: string
+      mode:
+        description: '同步模式：full=安装包+server 全量/增量，server=仅 server 资产'
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - server
+      publish:
+        description: '同步成功后取消 Draft 并发布 Release（仅 full 模式生效）'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-cdn-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: windows-latest
+    env:
+      NEXT_PUBLIC_GITHUB_REPO: ${{ github.repository }}
+      NEXT_PUBLIC_UPDATE_CDN_URL: ${{ secrets.QINIU_CDN_BASE }}
+      UPDATE_CDN_BASE_URL: ${{ secrets.QINIU_CDN_BASE }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync assets and latest.json to Qiniu CDN
+        shell: bash
+        env:
+          QINIU_ACCESS_KEY: ${{ secrets.QINIU_ACCESS_KEY }}
+          QINIU_SECRET_KEY: ${{ secrets.QINIU_SECRET_KEY }}
+          QINIU_BUCKET: ${{ secrets.QINIU_BUCKET }}
+          QINIU_S3_BUCKET: ${{ secrets.QINIU_S3_BUCKET }}
+          QINIU_CDN_BASE: ${{ secrets.QINIU_CDN_BASE }}
+        run: |
+          node scripts/sync-cdn.mjs --mode "${{ inputs.mode }}" --tag "${{ inputs.tag }}"
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish && inputs.mode == 'full' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          PREV_TAG=$(git tag --sort=-creatordate | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${TAG}$" | head -1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES=$(git log "${PREV_TAG}..${TAG}" --pretty=format:'- %s' --no-merges | head -40 || true)
+          else
+            CHANGES=$(git log -20 --pretty=format:'- %s' --no-merges | head -40 || true)
+          fi
+          NOTES=$(printf '## 智能驾驶舱检测系统 %s\n\n### 变更\n%s\n\n### Windows\n- 下载 `.exe` 安装包进行首次安装/全量安装\n- 已内置 Tauri updater，可在应用内全量更新\n- server 支持增量热更新；无匹配增量时自动回退全量 server 包\n' "$TAG" "$CHANGES")
+          gh release edit "$TAG" --draft=false --title "智能驾驶舱检测系统 $TAG" --notes "$NOTES"

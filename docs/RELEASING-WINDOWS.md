@@ -142,3 +142,20 @@ npm run release:windows
   - 更新后由 Rust 备份、应用、校验、重启 server 并刷新 WebView
 
 Windows 补丁和全量包都只针对 `windows-x86_64`；不再生成其他平台条目。
+
+## 六、CDN 同步失败处理
+
+发布流程在 `Sync assets and latest.json to Qiniu CDN` 步骤失败时，安装包和 server 包已经上传到 GitHub Release，但 Release 仍是 Draft，CDN 上没有对应版本。
+
+如果是跨国链路慢/抖动导致上传超时：
+
+- `scripts/sync-cdn.mjs` 已改用 `node:https` 直连（避开 Node `fetch` 固定 5 分钟的 headersTimeout），单次上传默认 10 分钟超时，每个端点重试 2 次，并自动在 `s3.cn-east-1.qiniucs.com` / `s3-cn-east-1.qiniucs.com` 之间兜底
+- 可通过环境变量调整：`QINIU_UPLOAD_TIMEOUT_MS`、`QINIU_UPLOAD_RETRIES`、`QINIU_S3_ENDPOINT_FALLBACK`
+
+修复后无需重新构建，手动触发 `Sync Release to CDN` 工作流补同步：
+
+1. 打开 Actions → `Sync Release to CDN` → Run workflow
+2. `tag` 填失败的 Release tag（例如 `v0.1.4`），`mode` 选 `full`
+3. `publish` 保持勾选，工作流会在同步完成后取消 Draft 并发布 Release
+
+若只想补 server 资产，`mode` 选 `server`，`tag` 填对应的 `server-v*`，脚本会自动解析最近的应用 Release 作为资产目标。
