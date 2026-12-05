@@ -69,6 +69,13 @@ export default function RecordsPage() {
         </div>
       </div>
 
+      {available && (
+        <div className="flex flex-shrink-0 items-center gap-2 rounded-lg border border-emerald-200/70 bg-emerald-50/60 px-3 py-1.5 text-[10.5px] text-emerald-700">
+          <span className="material-symbols-outlined text-[15px]">database</span>
+          {t('记录已持久化到本地 SQLite（test_records 表），关闭应用后再次打开仍会保留。')}
+        </div>
+      )}
+
       <section className="glass-panel flex-1 min-h-0 flex flex-col">
         <div className="glass-panel-header">
           {t('最近记录')}
@@ -99,7 +106,9 @@ export default function RecordsPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <b className="block text-[12.5px] text-slate-800">
-                      {locale === 'zh' ? `${r.side} 侧` : r.side} · {r.summary}
+                      {r.side === 'A' || r.side === 'B'
+                        ? `${locale === 'zh' ? `${r.side} 侧` : r.side} · ${r.summary}`
+                        : r.summary}
                     </b>
                     <span className="block font-mono text-[9.5px] text-slate-400">{r.timestamp}</span>
                   </div>

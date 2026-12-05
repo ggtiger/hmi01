@@ -66,9 +66,15 @@ export default function LoginScreen({ onLogin }: { onLogin: () => void }) {
         className="w-[410px] rounded-[18px] border border-white/95 bg-[#f9fdff]/95 p-8 shadow-[0_28px_80px_rgba(15,40,60,.24)] backdrop-blur-2xl"
       >
         <div className="flex flex-col items-center gap-2 mb-6">
-          <img src="/icon.png" alt={t('智能驾驶舱检测系统')} className="w-14 h-14 rounded-[14px] shadow-md" />
-          <h2 className="text-[17px] font-black text-[#0f2233]">{t('智能驾驶舱检测系统')}</h2>
-          <span className="text-[10px] tracking-widest text-slate-400">DUAL-BOARD CONSOLE</span>
+          <img src="/icon.png" alt={t('汽车智能驾驶舱踏板-方向盘性能检测系统')} className="w-14 h-14 rounded-[14px] shadow-md" />
+          <h2 className="text-center text-[15px] font-black leading-snug text-[#0f2233]">
+            {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
+          </h2>
+          <span className="text-center text-[8px] leading-relaxed tracking-[1.5px] text-slate-400">
+            AUTOMOTIVE COCKPIT PEDAL &amp; STEERING WHEEL
+            <br />
+            PERFORMANCE TEST SYSTEM
+          </span>
         </div>
 
         <label className="block text-[11px] font-bold text-slate-500 mb-1">{t('用户名')}</label>

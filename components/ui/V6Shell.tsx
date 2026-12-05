@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useDevice, useForce } from '@/lib/comm'
 import type { BoardSide } from '@/lib/comm/types'
@@ -186,12 +185,6 @@ export default function V6Shell({ children }: { children: React.ReactNode }) {
             <span className="material-symbols-outlined text-[16px]">cable</span>
             {t('连接')}
           </button>
-          {currentUser.perms.includes('settings') && (
-            <Link href="/settings" className="hidden lg:flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] text-slate-500 hover:bg-white/60">
-              <span className="material-symbols-outlined text-[16px]">tune</span>
-              {t('参数')}
-            </Link>
-          )}
           <div className="hidden lg:flex rounded-lg overflow-hidden border border-[rgba(15,80,120,.12)] bg-white/55">
             {(['zh', 'en'] as const).map((l) => (
               <button

@@ -7,7 +7,6 @@ import { checkForUpdate, getCurrentServerVersion } from '@/lib/updater'
 import { useUpdaterStore, useUserStore } from '@/lib/store'
 import { useT } from '@/lib/i18n'
 
-const UPDATE_CDN = 'https://o09u11p5v.qnssl.com/hmi'
 const SUPPORT_EMAIL = 'support@xdesin.local'
 
 function InfoTile({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
@@ -117,19 +116,6 @@ export default function AboutPage() {
             <InfoTile label={t('Server 版本')} value={serverVersion} />
             <InfoTile label={t('固件版本')} value={firmware} />
             <InfoTile label={t('设备 ID')} value={deviceId} />
-          </div>
-
-          <div className="mt-2 rounded-xl border border-white/95 bg-white/45 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[10px] text-slate-400">{t('更新源')}</span>
-              <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-600">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {t('七牛 CDN')}
-              </span>
-            </div>
-            <div className="mt-1 truncate font-mono text-[10.5px] text-slate-500" title={UPDATE_CDN}>
-              {UPDATE_CDN}
-            </div>
           </div>
 
           <div className="mt-4">
@@ -251,6 +237,25 @@ export default function AboutPage() {
               </Link>
             )}
           </section>
+        </div>
+      </div>
+
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-5 rounded-2xl border border-white/95 bg-white/60 px-5 py-2.5 shadow-[0_14px_40px_rgba(31,86,130,.10)]">
+        <div className="flex items-center gap-1.5 whitespace-nowrap text-[9.5px] font-extrabold tracking-[1.5px] text-slate-400">
+          <span className="material-symbols-outlined text-[15px] text-[#0891b2]">handshake</span>
+          {t('联合研制方')}
+        </div>
+        <div className="flex items-center gap-8 pl-1">
+          <img
+            src="/partner-highway.png"
+            alt={t('交通运输部公路科学研究院')}
+            className="h-10 w-auto object-contain"
+          />
+          <img
+            src="/partner-nanjing.png"
+            alt={t('南京市计量监督检测院')}
+            className="h-10 w-auto object-contain"
+          />
         </div>
       </div>
 

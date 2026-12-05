@@ -10,6 +10,7 @@ import { useSettingsStore, channelForceN } from '@/lib/store'
 import { exportWorkbook, renderLineChartPng } from '@/lib/export-excel'
 import ForceModal from '@/components/ui/ForceModal'
 import { useT } from '@/lib/i18n'
+import { saveTestRecord } from '@/lib/db/test-records'
 
 interface SteerRecord {
   index: number
@@ -17,6 +18,8 @@ interface SteerRecord {
   key: string
   value: number | null
   unit: string
+  tilt_x?: number | null
+  tilt_y?: number | null
 }
 
 interface TrendPoint {
@@ -70,6 +73,7 @@ export default function SteeringTestPage() {
   const [torqueMax, setTorqueMax] = useState<number | null>(null)
   const [guard, setGuard] = useState<string | null>(null)
   const lastTrendPush = useRef(0)
+  const savedCountRef = useRef(0)
 
   const freeAngle = tiltX === null ? null : tiltX - zeroOffset
   const direction: 'cw' | 'ccw' | null =
@@ -105,6 +109,8 @@ export default function SteeringTestPage() {
         key,
         value,
         unit,
+        tilt_x: tiltX,
+        tilt_y: tiltY,
       },
     ])
   }
@@ -151,9 +157,34 @@ export default function SteeringTestPage() {
     forceActions.resetMax('TORQUE').catch(() => {})
   }
 
+  /** 测试结束后把本次新增记录写入本地 SQLite，供「数据记录」页长期查看 */
+  const persistSession = async () => {
+    if (savedCountRef.current > records.length) savedCountRef.current = 0
+    const pending = records.slice(savedCountRef.current)
+    if (pending.length === 0) return
+    const id = await saveTestRecord({
+      timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
+      side: '转',
+      summary: '转盘 · 自由转角测试',
+      measureData: pending.map((r) => ({
+        index: r.index,
+        timestamp: r.timestamp,
+        side: 'NONE' as const,
+        key: r.key,
+        value: r.value,
+        unit: r.unit,
+        tilt_x: r.tilt_x ?? null,
+        tilt_y: r.tilt_y ?? null,
+      })),
+    }).catch(() => null)
+    if (id !== null) savedCountRef.current = records.length
+  }
+
   const toggleTest = () => {
-    if (testing) setTesting(false)
-    else startTest()
+    if (testing) {
+      setTesting(false)
+      persistSession().catch(() => {})
+    } else startTest()
   }
 
   const exportExcel = async () => {
@@ -220,14 +251,20 @@ export default function SteeringTestPage() {
             <span className="material-symbols-outlined text-[16px]">bluetooth</span>
             {t('蓝牙模块联结')}
           </button>
-          <button onClick={() => setForceModalOpen(true)} className="glass-btn !h-9 !px-3 !text-[12px]">
+          <span className="flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(15,80,120,.14)] bg-white/55 px-2.5 text-[11.5px] text-slate-600">
             <span className={`led ${tiltConnected ? 'on' : ''}`} />
-            {t('倾角模块')}
-          </button>
-          <button onClick={() => setForceModalOpen(true)} className="glass-btn !h-9 !px-3 !text-[12px]">
+            <b>{t('倾角模块')}</b>
+            <span className={tiltConnected ? 'text-emerald-600' : 'text-slate-400'}>
+              {tiltConnected ? t('已连接') : t('未连接')}
+            </span>
+          </span>
+          <span className="flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(15,80,120,.14)] bg-white/55 px-2.5 text-[11.5px] text-slate-600">
             <span className={`led ${torqueConnected ? 'on' : ''}`} />
-            {t('转向力模块')}
-          </button>
+            <b>{t('转向力模块')}</b>
+            <span className={torqueConnected ? 'text-emerald-600' : 'text-slate-400'}>
+              {torqueConnected ? t('已连接') : t('未连接')}
+            </span>
+          </span>
         </div>
       </div>
 
@@ -395,8 +432,8 @@ export default function SteeringTestPage() {
         <button onClick={() => addRecord('自由转角', freeAngle)} disabled={freeAngle === null} className="glass-action !h-[50px] min-w-[88px]">
           {t('记录')}
         </button>
-        <button onClick={exportExcel} disabled={records.length === 0 && trend.length === 0} className="glass-action !h-[50px] min-w-[110px]">
-          {t('导出 Excel')}
+        <button onClick={exportExcel} disabled={records.length === 0 && trend.length === 0} className="glass-action !h-[50px] min-w-[88px]">
+          {t('导出')}
         </button>
         <button onClick={clearAll} className="glass-action !h-[50px] min-w-[88px]">
           {t('清空')}

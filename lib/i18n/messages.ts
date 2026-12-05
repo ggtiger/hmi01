@@ -689,4 +689,14 @@ export const EN: Record<string, string> = {
   '需总使能 · 急停后复位': 'Enable All · reset fault after E-STOP',
   '推杆未回原点时自动回零；距离通过上方写入。':
     'The push rod homes automatically when needed; write the distance above.',
+  '推杆未回原点时自动回零；距离通过上方写入。红色 STOP 已移除，统一使用顶部「全轴停止 / 急停」。':
+    'The push rod homes automatically when needed; write the distance above. The red STOP button was removed — use the global Stop All / E-STOP.',
+  '汽车智能驾驶舱踏板-方向盘性能检测系统':
+    'Automotive Cockpit Pedal & Steering Wheel Performance Test System',
+  '联合研制方': 'Co-developed by',
+  '交通运输部公路科学研究院': 'Research Institute of Highway, Ministry of Transport',
+  '南京市计量监督检测院': 'Nanjing Institute of Measurement and Testing',
+  '力值蓝牙连接状态': 'Force module Bluetooth status',
+  '记录已持久化到本地 SQLite（test_records 表），关闭应用后再次打开仍会保留。':
+    'Records are persisted to the local SQLite database (test_records) and remain after restart.',
 }

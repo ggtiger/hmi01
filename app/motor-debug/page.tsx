@@ -372,123 +372,116 @@ export default function MotorDebugPage() {
               subtitle={`${tr('目标板')} ${target} · ${tr('命令仅发往目标板')}`}
             />
 
-            <div className="flex flex-1 flex-col p-3.5">
-              <div className="grid flex-1 grid-cols-[0.95fr_1.3fr_0.9fr] gap-3">
-                <div className="min-w-0">
+            <div className="flex flex-1 flex-col justify-center gap-2 p-3.5">
+              <div className="flex items-center gap-3">
+                <div className="w-[132px] shrink-0">
                   <SectionHeading step="01" icon="tune" title={tr('调平与校正')} />
-                  <div className="mt-2 grid gap-2">
-                    <button
-                      onClick={() => run(() => actions.pedalLevel(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn !h-9 !justify-start !px-3 !text-[12px]"
-                    >
-                      <span className="material-symbols-outlined text-[16px] text-[#0891b2]">tune</span>
-                      {tr('角度补偿')}
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.motorZero(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-ghost !h-9 !justify-start !px-3 !text-[12px]"
-                      title={tr('把当前物理位置记为 0°（MSH 软件零点）')}
-                    >
-                      <span className="material-symbols-outlined text-[16px] text-slate-400">my_location</span>
-                      {tr('角度电机设零点')}
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.setMshZeroClear(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-ghost !h-9 !justify-start !px-3 !text-[12px]"
-                      title={tr('清除该板 MSH 角度软零点（SET MSH_ZERO_CLEAR）')}
-                    >
-                      <span className="material-symbols-outlined text-[16px] text-slate-400">delete_sweep</span>
-                      {tr('清除 MSH 零点')}
-                    </button>
-                  </div>
                 </div>
-
-                <div className="min-w-0 border-l border-white/70 pl-3">
-                  <SectionHeading step="02" icon="south" title={tr('推杆与加载')} />
-                  <div className="mt-2 flex items-stretch gap-1.5">
-                    <div className="relative min-w-0 flex-1">
-                      <input
-                        value={pushDist}
-                        onChange={(e) => setPushDist(e.target.value)}
-                        inputMode="decimal"
-                        disabled={!targetConnected}
-                        className="ui-input h-9 w-full !pr-9 text-center"
-                        title={tr('推出距离 0–500 mm')}
-                        placeholder="mm"
-                      />
-                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">
-                        mm
-                      </span>
-                    </div>
-                    <button
-                      onClick={applyPushDist}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn !h-9 shrink-0 !px-2.5 !text-[11.5px]"
-                      title={tr('推出距离 0–500 mm')}
-                    >
-                      <span className="material-symbols-outlined text-[15px] text-slate-400">straighten</span>
-                      {tr('设置推出距离')}
-                    </button>
-                  </div>
-                  <div className="mt-2 grid gap-2">
-                    <button
-                      onClick={() => run(() => actions.pedalPushStart(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-primary !h-9 !justify-start !px-3 !text-[12px]"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">play_arrow</span>
-                      {tr('开始推出')}
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.pedalPushStop(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn !h-9 !justify-start !border-amber-200/80 !bg-amber-50/60 !px-3 !text-[12px] !text-amber-700"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">pause</span>
-                      {tr('停止推出')}
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.motorHome(isA ? 'PUSH_A' : 'PUSH_B'))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-ghost !h-9 !justify-start !px-3 !text-[12px]"
-                    >
-                      <span className="material-symbols-outlined text-[16px] text-slate-400">home</span>
-                      {tr('推杆回零')}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="min-w-0 border-l border-white/70 pl-3">
-                  <SectionHeading step="03" icon="monitor_heart" title={tr('诊断与安全')} />
-                  <div className="mt-2 grid gap-2">
-                    <button
-                      onClick={() => run(() => actions.scanModbus(target, 1, 32))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-ghost !h-9 !justify-start !px-3 !text-[12px]"
-                      title={tr('扫描 Modbus 从站地址 1–32，结果见通信日志')}
-                    >
-                      <span className="material-symbols-outlined text-[16px] text-slate-400">radar</span>
-                      {tr('扫描 Modbus 从站')}
-                    </button>
-                    <button
-                      onClick={() => run(() => actions.pedalStop(target))}
-                      disabled={!targetConnected || busy}
-                      className="ui-action-btn ui-action-btn-danger !h-9 !justify-start !px-3 !text-[12px]"
-                      title={tr('停止该侧')}
-                    >
-                      <span className="material-symbols-outlined text-[16px]">stop_circle</span>
-                      STOP · {tr('停止该侧')}
-                    </button>
-                  </div>
+                <div className="grid flex-1 grid-cols-3 gap-2">
+                  <button
+                    onClick={() => run(() => actions.pedalLevel(target))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn !h-9 !justify-center !px-2 !text-[11.5px]"
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-[#0891b2]">tune</span>
+                    {tr('角度补偿')}
+                  </button>
+                  <button
+                    onClick={() => run(() => actions.motorZero(target))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn ui-action-btn-ghost !h-9 !justify-center !px-2 !text-[11.5px]"
+                    title={tr('把当前物理位置记为 0°（MSH 软件零点）')}
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-slate-400">my_location</span>
+                    {tr('角度电机设零点')}
+                  </button>
+                  <button
+                    onClick={() => run(() => actions.setMshZeroClear(target))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn ui-action-btn-ghost !h-9 !justify-center !px-2 !text-[11.5px]"
+                    title={tr('清除该板 MSH 角度软零点（SET MSH_ZERO_CLEAR）')}
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-slate-400">delete_sweep</span>
+                    {tr('清除 MSH 零点')}
+                  </button>
                 </div>
               </div>
 
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-white/80 bg-white/35 px-3 py-2 text-[10px] leading-relaxed text-slate-500">
+              <div className="flex items-center gap-3 border-t border-white/70 pt-2">
+                <div className="w-[132px] shrink-0">
+                  <SectionHeading step="02" icon="south" title={tr('推杆与加载')} />
+                </div>
+                <div className="grid flex-1 grid-cols-[96px_repeat(4,minmax(0,1fr))] items-stretch gap-1.5">
+                  <div className="relative min-w-0">
+                    <input
+                      value={pushDist}
+                      onChange={(e) => setPushDist(e.target.value)}
+                      inputMode="decimal"
+                      disabled={!targetConnected}
+                      className="ui-input h-9 w-full !pr-8 text-center"
+                      title={tr('推出距离 0–500 mm')}
+                      placeholder="mm"
+                    />
+                    <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">
+                      mm
+                    </span>
+                  </div>
+                  <button
+                    onClick={applyPushDist}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn !h-9 min-w-0 !px-1.5 !text-[10.5px]"
+                    title={tr('推出距离 0–500 mm')}
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-slate-400">straighten</span>
+                    {tr('设置推出距离')}
+                  </button>
+                  <button
+                    onClick={() => run(() => actions.pedalPushStart(target))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn ui-action-btn-primary !h-9 min-w-0 !px-1.5 !text-[10.5px]"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">play_arrow</span>
+                    {tr('开始推出')}
+                  </button>
+                  <button
+                    onClick={() => run(() => actions.pedalPushStop(target))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn !h-9 min-w-0 !border-amber-200/80 !bg-amber-50/60 !px-1.5 !text-[10.5px] !text-amber-700"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">pause</span>
+                    {tr('停止推出')}
+                  </button>
+                  <button
+                    onClick={() => run(() => actions.motorHome(isA ? 'PUSH_A' : 'PUSH_B'))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn ui-action-btn-ghost !h-9 min-w-0 !px-1.5 !text-[10.5px]"
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-slate-400">home</span>
+                    {tr('推杆回零')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 border-t border-white/70 pt-2">
+                <div className="w-[132px] shrink-0">
+                  <SectionHeading step="03" icon="monitor_heart" title={tr('诊断与安全')} />
+                </div>
+                <div className="flex flex-1 items-center gap-2">
+                  <button
+                    onClick={() => run(() => actions.scanModbus(target, 1, 32))}
+                    disabled={!targetConnected || busy}
+                    className="ui-action-btn ui-action-btn-ghost !h-9 !w-[220px] !justify-center !px-3 !text-[11.5px]"
+                    title={tr('扫描 Modbus 从站地址 1–32，结果见通信日志')}
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-slate-400">radar</span>
+                    {tr('扫描 Modbus 从站')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-1 flex items-start gap-2 rounded-xl border border-white/80 bg-white/35 px-3 py-2 text-[10px] leading-relaxed text-slate-500">
                 <span className="material-symbols-outlined mt-0.5 shrink-0 text-[15px] text-[#0891b2]">info</span>
-                <span>{tr('推杆未回原点时自动回零；距离通过上方写入。')}</span>
+                <span>{tr('推杆未回原点时自动回零；距离通过上方写入。红色 STOP 已移除，统一使用顶部「全轴停止 / 急停」。')}</span>
               </div>
             </div>
           </section>

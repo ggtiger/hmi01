@@ -10,6 +10,7 @@ import EventTimeline from '@/components/ui/EventTimeline'
 import ForceModal from '@/components/ui/ForceModal'
 import { useT } from '@/lib/i18n'
 import { fmtNum } from '@/lib/comm/types'
+import { saveTestRecord } from '@/lib/db/test-records'
 
 interface FieldSnapshot {
   startH: number | null
@@ -46,6 +47,7 @@ export default function PedalTestPage() {
     B: emptySnapshot(),
   })
   const forceHistory = useRef<number[]>([])
+  const savedCountRef = useRef(0)
 
   const workSide: 'A' | 'B' = side === 'B' ? 'B' : 'A'
   const work = sides[workSide]
@@ -70,6 +72,15 @@ export default function PedalTestPage() {
   const heightDiff = snap.startH !== null && snap.endH !== null ? snap.endH - snap.startH : null
   const fault = board.telemetry.state === 'FAULT'
   const ready = connected && forceCh.isConnected
+
+  /** 记录点附带的遥测快照，供「数据记录」明细表展示 */
+  const telemetrySnapshot = () => ({
+    tilt_x: tiltX,
+    tilt_y: tiltY,
+    laser,
+    pedal_pos: isA ? t.pedal_a : t.pedal_b,
+    ang_cor: isA ? t.ang_cor_a : t.ang_cor_b,
+  })
 
   useEffect(() => {
     if (forceLive === null) return
@@ -130,17 +141,17 @@ export default function PedalTestPage() {
     switch (field) {
       case 'startH':
         setField(workSide, 'startH', laser)
-        addRecord({ timestamp: ts, side: workSide, key: '起始高度', value: laser, unit: 'mm' })
+        addRecord({ timestamp: ts, side: workSide, key: '起始高度', value: laser, unit: 'mm', ...telemetrySnapshot() })
         break
       case 'endH':
         setField(workSide, 'endH', laser)
-        addRecord({ timestamp: ts, side: workSide, key: '终末高度', value: laser, unit: 'mm' })
+        addRecord({ timestamp: ts, side: workSide, key: '终末高度', value: laser, unit: 'mm', ...telemetrySnapshot() })
         break
       case 'heightDiff':
-        addRecord({ timestamp: ts, side: workSide, key: '高度差', value: heightDiff, unit: 'mm' })
+        addRecord({ timestamp: ts, side: workSide, key: '高度差', value: heightDiff, unit: 'mm', ...telemetrySnapshot() })
         break
       case 'force':
-        addRecord({ timestamp: ts, side: workSide, key: '实时力值', value: forceLive, unit: 'N' })
+        addRecord({ timestamp: ts, side: workSide, key: '实时力值', value: forceLive, unit: 'N', ...telemetrySnapshot() })
         break
     }
   }
@@ -150,6 +161,20 @@ export default function PedalTestPage() {
     const v = Number(work.params.pushDist)
     if (!Number.isFinite(v) || v < 0 || v > 500) return
     run(() => actions.pedalSet(workSide, 'PUSH_DIST', String(v)))
+  }
+
+  /** 测试结束后把本次新增记录写入本地 SQLite，供「数据记录」页长期查看 */
+  const persistSession = async () => {
+    if (savedCountRef.current > records.length) savedCountRef.current = 0
+    const pending = records.slice(savedCountRef.current)
+    if (pending.length === 0) return
+    const id = await saveTestRecord({
+      timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
+      side: workSide,
+      summary: '踏板加载测试',
+      measureData: pending,
+    }).catch(() => null)
+    if (id !== null) savedCountRef.current = records.length
   }
 
   const toggleTest = () =>
@@ -172,6 +197,7 @@ export default function PedalTestPage() {
       } else {
         await actions.pedalStop(workSide)
         setPhase(workSide, 'idle')
+        await persistSession()
       }
     })
 
@@ -189,6 +215,11 @@ export default function PedalTestPage() {
     a.download = `pedal-${workSide}-${Date.now()}.csv`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  const clearAll = () => {
+    clearRecords()
+    clearTrend()
   }
 
   const rowBtn = 'h-6 min-w-[42px] px-2 rounded-md border border-[rgba(15,80,120,.18)] bg-[#eef5fa] text-[10.5px] font-bold text-slate-600 shadow-sm hover:bg-white hover:text-[#0891b2]'
@@ -234,19 +265,23 @@ export default function PedalTestPage() {
             <span className="material-symbols-outlined text-[16px]">bluetooth</span>
             {t9n('蓝牙模块联结')}
           </button>
-          <div className="flex rounded-lg overflow-hidden border border-[rgba(15,80,120,.14)] bg-white/55">
-            {(['A', 'B'] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => handleSideChange(s)}
-                disabled={!boards[s].is_connected || busy}
-                className={`h-9 px-3 text-[12px] font-bold ${
-                  workSide === s ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)] text-white' : 'text-slate-500'
-                }`}
-              >
-                {t9n(s === 'A' ? 'A 模块' : 'B 模块')}
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5">
+            {(['A', 'B'] as const).map((s) => {
+              const on = forceStates[s].isConnected
+              return (
+                <span
+                  key={s}
+                  className="flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(15,80,120,.14)] bg-white/55 px-2.5 text-[11.5px] font-bold text-slate-600"
+                  title={t9n('力值蓝牙连接状态')}
+                >
+                  <span className={`led ${on ? 'on' : ''}`} />
+                  {t9n(s === 'A' ? 'A 模块' : 'B 模块')}
+                  <span className={on ? 'text-emerald-600' : 'text-slate-400'}>
+                    {on ? t9n('已连接') : t9n('未连接')}
+                  </span>
+                </span>
+              )
+            })}
           </div>
         </div>
       </div>
@@ -256,6 +291,20 @@ export default function PedalTestPage() {
         <section className="glass-panel min-h-0 flex flex-col">
           <div className="glass-panel-header">
             {t9n('踏板')} {workSide} · {t9n('数据面板')}
+            <div className="ml-2 flex overflow-hidden rounded-md border border-[rgba(15,80,120,.14)] bg-white/55 font-normal normal-case tracking-normal">
+              {(['A', 'B'] as const).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => handleSideChange(s)}
+                  disabled={!boards[s].is_connected || busy}
+                  className={`h-6 px-2.5 text-[10.5px] font-bold ${
+                    workSide === s ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)] text-white' : 'text-slate-500'
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
             <span className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
               <span className={`led ${forceCh.isConnected ? 'on' : ''}`} />
               <span className="font-label-sm text-slate-500">
@@ -336,7 +385,7 @@ export default function PedalTestPage() {
             </div>
 
             <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-[rgba(15,80,120,.07)] p-2.5">
-              <div className="grid h-full min-h-0 flex-1 grid-cols-1 content-center gap-x-2 gap-y-1 xl:grid-cols-[70px_minmax(0,1fr)] xl:grid-rows-3 xl:gap-y-2">
+              <div className="grid h-full min-h-0 flex-1 grid-cols-1 content-center gap-x-2 gap-y-1 xl:grid-cols-[70px_minmax(0,1fr)] xl:grid-rows-2 xl:gap-y-2">
                 <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
                   <span className="material-symbols-outlined text-[14px] text-[#0891b2]">tune</span>
                   {t9n('调平电机')}
@@ -372,13 +421,13 @@ export default function PedalTestPage() {
                   <span className="material-symbols-outlined text-[14px] text-[#0891b2]">south</span>
                   {t9n('加载电机')}
                 </span>
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
                   <div className="relative shrink-0">
                     <input
                       value={work.params.pushDist}
                       onChange={(e) => setParam(workSide, 'pushDist', e.target.value)}
                       disabled={!connected}
-                      className="pedal-ctrl-input w-[84px] !pr-7 text-center"
+                      className="pedal-ctrl-input w-[76px] !pr-7 text-center"
                       inputMode="decimal"
                       placeholder="mm"
                       title={t9n('推出距离 0–500 mm')}
@@ -388,32 +437,23 @@ export default function PedalTestPage() {
                   <button
                     onClick={applyPushDist}
                     disabled={!connected || busy}
-                    className="pedal-ctrl-btn"
+                    className="pedal-ctrl-btn !px-1.5 !text-[10.5px]"
                     title={t9n('推出距离 0–500 mm')}
                   >
                     {t9n('设置推出距离')}
                   </button>
-                  <button onClick={() => run(() => actions.pedalPushStart(workSide))} disabled={!connected || busy} className="glass-btn primary !h-9 !px-3 !text-[11.5px]">
+                  <button onClick={() => run(() => actions.pedalPushStart(workSide))} disabled={!connected || busy} className="glass-btn primary !h-9 !px-2 !text-[10.5px]">
                     {t9n('启动加载')}
                   </button>
-                  <button onClick={() => run(() => actions.motorHome(workSide === 'A' ? 'PUSH_A' : 'PUSH_B'))} disabled={!connected || busy} className="pedal-ctrl-btn">
+                  <button
+                    onClick={() => run(() => actions.pedalPushStop(workSide))}
+                    disabled={!connected || busy}
+                    className="pedal-ctrl-btn !border-amber-200 !bg-amber-50 !px-1.5 !text-[10.5px] !text-amber-700"
+                  >
+                    {t9n('停止推出')}
+                  </button>
+                  <button onClick={() => run(() => actions.motorHome(workSide === 'A' ? 'PUSH_A' : 'PUSH_B'))} disabled={!connected || busy} className="pedal-ctrl-btn !px-1.5 !text-[10.5px]">
                     {t9n('推杆回零')}
-                  </button>
-                </div>
-
-                <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
-                  <span className="material-symbols-outlined text-[14px] text-[#0891b2]">shield</span>
-                  {t9n('安全控制')}
-                </span>
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <button onClick={actions.motorEnable} disabled={!connected} className="pedal-ctrl-btn">
-                    {t9n('总使能')}
-                  </button>
-                  <button onClick={() => run(() => actions.pedalStop(workSide))} disabled={!connected || busy} className="glass-btn danger !h-9 !px-4 !text-[11.5px]">
-                    STOP
-                  </button>
-                  <button onClick={() => run(() => actions.resetFault(workSide))} disabled={!connected || busy} className="pedal-ctrl-btn !border-amber-200 !bg-amber-50 !text-amber-700">
-                    {t9n('故障复位')}
                   </button>
                 </div>
               </div>
@@ -515,6 +555,7 @@ export default function PedalTestPage() {
             key: '遥测快照',
             value: forceLive,
             unit: 'N',
+            ...telemetrySnapshot(),
           })}
           disabled={!ready}
           className="glass-action !h-[50px] min-w-[88px]"
@@ -524,12 +565,8 @@ export default function PedalTestPage() {
         <button onClick={exportCsv} disabled={records.length === 0} className="glass-action !h-[50px] min-w-[88px]">
           {t9n('导出')}
         </button>
-        <button
-          onClick={() => handleSideChange(workSide === 'A' ? 'B' : 'A')}
-          disabled={!connected || busy}
-          className="glass-action !h-[50px] min-w-[100px]"
-        >
-          {t9n('踏板')} {workSide === 'A' ? 'B' : 'A'}
+        <button onClick={clearAll} className="glass-action !h-[50px] min-w-[88px]">
+          {t9n('清空')}
         </button>
       </div>
 
