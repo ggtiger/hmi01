@@ -72,7 +72,8 @@ interface PedalDataPanelProps {
   forceMax: number | null
   avgForce: number | null
   onParamChange: (key: keyof SideParams, value: string) => void
-  onZero: () => void
+  /** 实时力值清零：记录当前值为基准，之后显示「获取值 − 基准值」 */
+  onZeroForce: () => void
   onRecordField: (field: 'startH' | 'endH' | 'heightDiff' | 'force') => void
   onClearField: (field: 'startH' | 'endH') => void
   onMotorMove: () => void
@@ -121,7 +122,6 @@ function PedalDataPanelImpl(p: PedalDataPanelProps) {
         label={tr('垂直测距')}
         unit="mm"
         value={laser}
-        actions={<MiniBtn onClick={p.onZero} disabled={dis}>{tr('清零')}</MiniBtn>}
       />
 
       {/* 高度记录区 */}
@@ -175,7 +175,7 @@ function PedalDataPanelImpl(p: PedalDataPanelProps) {
         actions={
           <>
             <MiniBtn onClick={() => p.onRecordField('force')} disabled={!p.connected}>{tr('记录')}</MiniBtn>
-            <MiniBtn disabled>{tr('清除')}</MiniBtn>
+            <MiniBtn onClick={p.onZeroForce} disabled={p.forceLive === null}>{tr('清零')}</MiniBtn>
           </>
         }
       />

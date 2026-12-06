@@ -141,15 +141,14 @@ function Sparkline({ trend }: { trend: TrendPoint[] }) {
 }
 
 function DataPanel({
-  v, selected, t, onRecord, onClearField, onZero, onClearForce,
+  v, selected, t, onRecord, onClearField, onZeroForce,
 }: {
   v: SideView
   selected: boolean
   t: (s: string) => string
   onRecord: (field: 'startH' | 'endH' | 'heightDiff' | 'force') => void
   onClearField: (field: 'startH' | 'endH' | 'heightDiff') => void
-  onZero: () => void
-  onClearForce: () => void
+  onZeroForce: () => void
 }) {
   const canRecordBase = v.connected && selected
   const canRecordForce = v.forceConnected && selected
@@ -180,7 +179,6 @@ function DataPanel({
         <div className="glass-row !min-h-[22px] !px-2 !py-0">
           <span className="k">{t('垂直测距')} <em>mm</em></span>
           <span className="v !text-[12.5px]">{fmtNum(v.laser, 2)}</span>
-          <button onClick={onZero} disabled={!v.connected} className={rowBtn}>{t('清零')}</button>
         </div>
         <div className="glass-row !min-h-[22px] !px-2 !py-0">
           <span className="k">{t('起始高度')} <em>mm</em></span>
@@ -210,7 +208,7 @@ function DataPanel({
           <span className="k">{t('实时力值')} <em>N</em></span>
           <span className="v cyan !text-[12.5px]">{fmtNum(v.forceLive, 2)}</span>
           <button onClick={() => onRecord('force')} disabled={!canRecordForce} className={rowBtn}>{t('记录')}</button>
-          <button onClick={onClearForce} disabled={!v.forceConnected} className={rowBtnClear}>{t('清除')}</button>
+          <button onClick={onZeroForce} disabled={!v.forceConnected} className={rowBtn}>{t('清零')}</button>
         </div>
         <div className="flex gap-1">
           <div className="glass-row !min-h-[22px] flex-1 !px-2 !py-0">
@@ -466,6 +464,10 @@ export default function PedalTestPage() {
   const [selected, setSelected] = useState<Record<Side, boolean>>({ A: true, B: true })
   const [forceModalOpen, setForceModalOpen] = useState(false)
   const [trendSide, setTrendSide] = useState<Side | null>(null)
+  /** 实时力值清零基准（原始 weightN），显示值 = (当前原始值 − 基准) × 系数 */
+  const [zeroRawN, setZeroRawN] = useState<Record<Side, number>>({ A: 0, B: 0 })
+  /** 清零后的会话最大力值（按已减基准的实时值统计） */
+  const [forceMaxLive, setForceMaxLive] = useState<Record<Side, number | null>>({ A: null, B: null })
   const [guard, setGuard] = useState<string | null>(null)
   const [recordFilter, setRecordFilter] = useState<'ALL' | Side>('ALL')
   const forceHistory = useRef<Record<Side, number[]>>({ A: [], B: [] })
@@ -478,6 +480,7 @@ export default function PedalTestPage() {
     const ch = forceStates[s]
     const coef = forceCoefficient(forceCoefficients, s)
     const rawN = ch.isConnected ? ch.latest?.weightN ?? null : null
+    const deltaN = rawN === null ? null : rawN - zeroRawN[s]
     const isA = s === 'A'
     const startH = snapshots[s].startH
     const endH = snapshots[s].endH
@@ -489,8 +492,8 @@ export default function PedalTestPage() {
       params: sides[s].params,
       forceConnected: ch.isConnected,
       forceDeviceName: ch.deviceName,
-      forceLive: rawN === null ? null : rawN * coef,
-      forceMax: ch.isConnected ? ch.maxN * coef : null,
+      forceLive: deltaN === null ? null : deltaN * coef,
+      forceMax: ch.isConnected ? forceMaxLive[s] : null,
       tiltX: isA ? tele.pedal_a_tilt_x : tele.pedal_b_tilt_x,
       tiltY: isA ? tele.pedal_a_tilt_y : tele.pedal_b_tilt_y,
       laser: isA ? tele.laser_a : tele.laser_b,
@@ -523,6 +526,34 @@ export default function PedalTestPage() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [forceLiveA, forceLiveB])
+
+  /* 最大力值：按清零后的实时值（获取值 − 基准）统计，不沿用清零前的历史峰值 */
+  useEffect(() => {
+    (SIDES as Side[]).forEach((s) => {
+      const v = s === 'A' ? forceLiveA : forceLiveB
+      if (v === null) return
+      const next = Math.max(v, 0)
+      setForceMaxLive((prev) => {
+        const cur = prev[s]
+        return cur !== null && next <= cur ? prev : { ...prev, [s]: next }
+      })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forceLiveA, forceLiveB])
+
+  /* BLE 力值模块断开后基准失效，重新连接需再清零 */
+  const forceConnA = forceStates.A.isConnected
+  const forceConnB = forceStates.B.isConnected
+  useEffect(() => {
+    (SIDES as Side[]).forEach((s) => {
+      if (forceStates[s].isConnected) return
+      setZeroRawN((prev) => (prev[s] === 0 ? prev : { ...prev, [s]: 0 }))
+      setForceMaxLive((prev) => (prev[s] === null ? prev : { ...prev, [s]: null }))
+      forceHistory.current[s] = []
+      setAvgForce(s, null)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forceConnA, forceConnB])
 
   /* 双侧趋势采样：200ms 节流，各写入各侧 */
   useEffect(() => {
@@ -601,7 +632,16 @@ export default function PedalTestPage() {
     }
   }
 
-  const clearForce = (side: Side) => {
+  /**
+   * 实时力值清零：记录当前获取的原始力值作为基准，
+   * 之后显示值 = 新获取的原始值 − 基准值（再乘力值系数）。
+   * 均匀力值、最大力值同步从零开始统计。
+   */
+  const zeroForce = (side: Side) => {
+    const raw = forceStates[side].latest?.weightN
+    if (raw === null || raw === undefined) return
+    setZeroRawN((prev) => ({ ...prev, [side]: raw }))
+    setForceMaxLive((prev) => ({ ...prev, [side]: null }))
     forceHistory.current[side] = []
     setAvgForce(side, null)
   }
@@ -622,6 +662,7 @@ export default function PedalTestPage() {
     resetSnapshots()
     setAvgForce('A', null)
     setAvgForce('B', null)
+    setForceMaxLive({ A: null, B: null })
     forceHistory.current = { A: [], B: [] }
     setRecordFilter('ALL')
     lastTrendPush.current = 0
@@ -879,8 +920,7 @@ export default function PedalTestPage() {
               t={t9n}
               onRecord={(field) => recordField(s, field)}
               onClearField={(field) => clearField(s, field)}
-              onZero={() => run(() => actions.pedalZero(s))}
-              onClearForce={() => clearForce(s)}
+              onZeroForce={() => zeroForce(s)}
             />
             <ControlPanel
               v={view[s]}
