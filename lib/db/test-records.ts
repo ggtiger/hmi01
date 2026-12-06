@@ -1,5 +1,6 @@
 import { isTauri } from '@/lib/tauri'
 import type { MeasurePoint } from '@/lib/store/pedal-store'
+import { parseSessionData, type TestSession } from '@/lib/session-record'
 
 /** 测试记录（SQLite 宽表 + JSON 测量数据） */
 export interface TestRecord {
@@ -8,6 +9,8 @@ export interface TestRecord {
   side: string
   summary: string           // 摘要（如「A 侧 · 5 个记录点」）
   measureData: MeasurePoint[]
+  /** 踏板合并测试的 A/B 数据与趋势；旧记录为空 */
+  session?: TestSession
   createdAt: string
 }
 
@@ -26,9 +29,15 @@ export async function initTestDB(): Promise<void> {
       side TEXT NOT NULL,
       summary TEXT NOT NULL,
       measure_data TEXT NOT NULL,
+      session_data TEXT,
       created_at TEXT DEFAULT (datetime('now','localtime'))
     )
   `)
+  // 旧版本数据库没有 session_data 列，启动时补列并保留历史记录
+  const columns = await db.select("SELECT name FROM pragma_table_info('test_records')") as Array<{ name: string }>
+  if (!columns.some((c) => c.name === 'session_data')) {
+    await db.execute('ALTER TABLE test_records ADD COLUMN session_data TEXT')
+  }
 }
 
 // 保存一条记录
@@ -37,12 +46,19 @@ export async function saveTestRecord(record: {
   side: string
   summary: string
   measureData: MeasurePoint[]
+  session?: TestSession
 }): Promise<number | null> {
   if (!db) await initTestDB()
   if (!db) return null
   const result = await db.execute(
-    'INSERT INTO test_records (timestamp, side, summary, measure_data) VALUES (?, ?, ?, ?)',
-    [record.timestamp, record.side, record.summary, JSON.stringify(record.measureData)]
+    'INSERT INTO test_records (timestamp, side, summary, measure_data, session_data) VALUES (?, ?, ?, ?, ?)',
+    [
+      record.timestamp,
+      record.side,
+      record.summary,
+      JSON.stringify(record.measureData),
+      record.session ? JSON.stringify(record.session) : null,
+    ]
   )
   return result.lastInsertId ?? null
 }
@@ -58,6 +74,7 @@ export async function getAllTestRecords(): Promise<TestRecord[]> {
     side: row.side,
     summary: row.summary,
     measureData: JSON.parse(row.measure_data),
+    session: parseSessionData(row.session_data),
     createdAt: row.created_at,
   }))
 }

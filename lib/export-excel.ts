@@ -33,7 +33,8 @@ export interface ChartSeries {
 /** Canvas 绘制多曲线 PNG（data URL），用于嵌入 Excel；无数据返回 null */
 export function renderLineChartPng(
   labels: string[],
-  series: ChartSeries[]
+  series: ChartSeries[],
+  options?: { rightAxisLabel?: string }
 ): string | null {
   if (typeof document === 'undefined') return null
   const n = labels.length
@@ -164,7 +165,7 @@ export function renderLineChartPng(
   if (secondary.length > 0) {
     ctx.fillStyle = '#16a34a'
     ctx.textAlign = 'left'
-    ctx.fillText('N', pad.l + plotW + 10, pad.t - 18)
+    ctx.fillText(options?.rightAxisLabel ?? 'N', pad.l + plotW + 10, pad.t - 18)
   }
 
   return canvas.toDataURL('image/png')

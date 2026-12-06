@@ -5,7 +5,48 @@ import {
   getAllTestRecords, deleteTestRecord, type TestRecord,
 } from '@/lib/db/test-records'
 import { exportWorkbook, renderLineChartPng, type ChartSeries } from '@/lib/export-excel'
+import { buildSessionSheets, buildSideChartSeries, type TestSessionSide } from '@/lib/session-record'
+import { fmtNum } from '@/lib/comm/types'
 import { useT, useI18nStore } from '@/lib/i18n'
+
+function SideSummary({
+  label, side, t,
+}: {
+  label: string
+  side?: TestSessionSide
+  t: (zh: string) => string
+}) {
+  const rows: [string, string][] = side
+    ? [
+        [t('倾角 X'), fmtNum(side.metrics.tiltX, 3, '°')],
+        [t('倾角 Y'), fmtNum(side.metrics.tiltY, 3, '°')],
+        [t('垂直测距'), fmtNum(side.metrics.laser, 2, ' mm')],
+        [t('高度差'), fmtNum(side.metrics.heightDiff, 2, ' mm')],
+        [t('实时力值'), fmtNum(side.metrics.forceLive, 2, ' N')],
+        [t('最大力值'), fmtNum(side.metrics.forceMax, 2, ' N')],
+        [t('均匀力值'), fmtNum(side.metrics.avgForce, 2, ' N')],
+        [t('趋势点数'), String(side.trend.length)],
+      ]
+    : []
+  return (
+    <div className="rounded-xl border border-white/95 bg-white/55 px-3 py-2">
+      <div className="mb-1 flex items-center gap-1.5">
+        <b className="text-[11.5px] text-[#142639]">{label}</b>
+        {!side && <span className="text-[10px] text-slate-400">{t('无数据')}</span>}
+      </div>
+      {side && (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{k}</span>
+              <span className="font-mono font-bold text-slate-700">{v}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** 数据记录（V6 原型）：卡片列表、展开明细、逐条/全部导出 Excel */
 export default function RecordsPage() {
@@ -36,6 +77,35 @@ export default function RecordsPage() {
     try {
       const round = (v: number | null | undefined, digits = 3) =>
         v === null || v === undefined || Number.isNaN(v) ? null : Number(v.toFixed(digits))
+
+      // 单条合并记录：本次记录 + 踏板A + 踏板B 三个 Sheet
+      if (items.length === 1 && items[0].session) {
+        const record = items[0]
+        const session = items[0].session
+        const chartImages: Partial<Record<'A' | 'B', string | null>> = {}
+        for (const key of ['A', 'B'] as const) {
+          const side = session.sides[key]
+          if (!side || side.trend.length < 2) continue
+          chartImages[key] = renderLineChartPng(
+            side.trend.map((p) => p.label),
+            buildSideChartSeries(side.trend, {
+              tiltX: t('倾角 X (°)'),
+              tiltY: t('倾角 Y (°)'),
+              pedal: t('推杆位置 mm'),
+              laser: t('激光 mm'),
+              force: t('实时力值 N'),
+            }),
+            { rightAxisLabel: 'mm / N' }
+          )
+        }
+        await exportWorkbook(filename, buildSessionSheets({
+          measureData: record.measureData,
+          session,
+          chartImages,
+          t,
+        }))
+        return
+      }
 
       const points = items.flatMap((r) =>
         r.measureData.map((m) => ({
@@ -235,6 +305,12 @@ export default function RecordsPage() {
                 </div>
                 {open && (
                   <div className="border-t border-[rgba(15,80,120,.08)] p-2 overflow-x-auto bg-white/35">
+                    {r.session && (
+                      <div className="mb-2 grid grid-cols-2 gap-2">
+                        <SideSummary label={`${t('踏板')} A`} side={r.session.sides.A} t={t} />
+                        <SideSummary label={`${t('踏板')} B`} side={r.session.sides.B} t={t} />
+                      </div>
+                    )}
                     <table className="w-full border-collapse text-[10px]">
                       <thead>
                         <tr className="text-left text-slate-400">

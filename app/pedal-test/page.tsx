@@ -14,6 +14,7 @@ import ForceModal from '@/components/ui/ForceModal'
 import { useT } from '@/lib/i18n'
 import { fmtNum } from '@/lib/comm/types'
 import { saveTestRecord } from '@/lib/db/test-records'
+import type { TestSession, TestSessionSide } from '@/lib/session-record'
 import {
   exportWorkbook, renderLineChartPng, type ChartSeries, type SheetSpec,
 } from '@/lib/export-excel'
@@ -456,10 +457,10 @@ function recordSource(r: MeasurePoint): string {
 export default function PedalTestPage() {
   const t9n = useT()
   const { boards, actions, lastEvent, error } = useDevice()
-  const { states: forceStates } = useForce()
+  const { states: forceStates, actions: forceActions } = useForce()
   const {
     sides, setPhase, setParam,
-    events, pushEvent,
+    events, pushEvent, clearEvents,
     trends, pushTrends, clearTrend,
     records, addRecord, removeRecord, clearRecords,
   } = usePedalStore()
@@ -479,7 +480,7 @@ export default function PedalTestPage() {
   const forceHistory = useRef<Record<Side, number[]>>({ A: [], B: [] })
   const lastTrendPush = useRef(0)
   const lastProcessedEvent = useRef<string | null>(null)
-  const savedCountRef = useRef<Record<Side, number>>({ A: 0, B: 0 })
+  const sessionRef = useRef<{ sides: Side[]; startedAt: string } | null>(null)
 
   const makeView = (s: Side): SideView => {
     const board = boards[s]
@@ -622,23 +623,54 @@ export default function PedalTestPage() {
     run(() => actions.pedalSet(side, 'PUSH_DIST', String(v)))
   }
 
-  /** 测试结束后把本次新增记录写入本地 SQLite，供「数据记录」页长期查看 */
-  const persistSession = async (side: Side) => {
-    const all = usePedalStore.getState().records
-    const sideRecords = all.filter((r) => r.side === side)
-    if (savedCountRef.current[side] > sideRecords.length) savedCountRef.current[side] = 0
-    const pending = sideRecords.slice(savedCountRef.current[side])
-    if (pending.length === 0) {
-      savedCountRef.current[side] = sideRecords.length
-      return
+  /** 一次测试开始前清空上一轮采集状态（不修改硬件实时读数） */
+  const resetSessionData = () => {
+    clearRecords()
+    clearTrend()
+    clearEvents()
+    setSnapshots({ A: emptySnapshot(), B: emptySnapshot() })
+    setAvgForce({ A: null, B: null })
+    forceHistory.current = { A: [], B: [] }
+    setRecordFilter('ALL')
+    lastTrendPush.current = 0
+    lastProcessedEvent.current = null
+    for (const s of SIDES) forceActions.resetMax(s).catch(() => {})
+  }
+
+  const snapshotSide = (s: Side, store: ReturnType<typeof usePedalStore.getState>): TestSessionSide => {
+    const v = makeView(s)
+    return {
+      side: s,
+      metrics: {
+        tiltX: v.tiltX,
+        tiltY: v.tiltY,
+        laser: v.laser,
+        pedal: v.pedal,
+        angCor: v.angCor,
+        startH: v.startH,
+        endH: v.endH,
+        heightDiff: v.heightDiff,
+        forceLive: v.forceLive,
+        forceMax: v.forceMax,
+        avgForce: v.avgForce,
+      },
+      trend: store.trends[s].map((p) => ({ ...p })),
     }
-    const id = await saveTestRecord({
+  }
+
+  /** 测试结束后生成一条合并记录：本次记录 + A/B 数据与趋势 */
+  const saveSession = async (session: { sides: Side[]; startedAt: string }) => {
+    const store = usePedalStore.getState()
+    const sides: TestSession['sides'] = {}
+    for (const s of session.sides) sides[s] = snapshotSide(s, store)
+    const sideLabel = session.sides.length === 2 ? 'A+B' : session.sides[0]
+    await saveTestRecord({
       timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
-      side,
-      summary: '踏板加载测试',
-      measureData: pending,
+      side: sideLabel,
+      summary: `踏板测试 · ${sideLabel}`,
+      measureData: store.records,
+      session: { version: 1, sides },
     }).catch(() => null)
-    if (id !== null) savedCountRef.current[side] = sideRecords.length
   }
 
   const selectedSides = SIDES.filter((s) => selected[s])
@@ -663,29 +695,32 @@ export default function PedalTestPage() {
         return
       }
       setGuard(null)
+      resetSessionData()
+      sessionRef.current = {
+        sides: selectedSides,
+        startedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
+      }
       for (const s of selectedSides) {
         await actions.pedalSelect(s)
         await actions.pedalStart(s)
         setPhase(s, 'leveling')
-        forceHistory.current[s] = []
-        setAvgForce((prev) => ({ ...prev, [s]: null }))
       }
     } else {
+      const session = sessionRef.current
       for (const s of runningSelected) {
         await actions.pedalStop(s)
         setPhase(s, 'idle')
-        await persistSession(s)
+      }
+      if (session) {
+        await saveSession(session)
+        sessionRef.current = null
       }
     }
   })
 
   const clearAll = () => {
-    clearRecords()
-    clearTrend()
-    setSnapshots({ A: emptySnapshot(), B: emptySnapshot() })
-    setAvgForce({ A: null, B: null })
-    forceHistory.current = { A: [], B: [] }
-    savedCountRef.current = { A: 0, B: 0 }
+    sessionRef.current = null
+    resetSessionData()
   }
 
   const visibleRecords = recordFilter === 'ALL' ? records : records.filter((r) => r.side === recordFilter)
