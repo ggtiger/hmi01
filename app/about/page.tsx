@@ -102,11 +102,13 @@ export default function AboutPage() {
               <div className="text-[20px] font-black tracking-tight text-[#0e2133]">
                 {t('智能驾驶舱检测系统')}
               </div>
-              <div className="mt-0.5 text-[11.5px] text-slate-500">
-                {t('机动车角度综合校准装置')}
+              <div className="mt-0.5 text-[11.5px] leading-snug text-slate-500">
+                {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
               </div>
-              <div className="mt-1 text-[9.5px] tracking-[2.5px] text-slate-400">
-                DUAL-BOARD CONSOLE
+              <div className="mt-1 text-[8px] leading-relaxed tracking-[1.5px] text-slate-400">
+                AUTOMOTIVE COCKPIT PEDAL &amp; STEERING WHEEL
+                <br />
+                PERFORMANCE TEST SYSTEM
               </div>
             </div>
           </div>
