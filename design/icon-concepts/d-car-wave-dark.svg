@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#0B2338"/>
+  <circle cx="512" cy="512" r="372" fill="none" stroke="#EAF4FF" stroke-width="54"/>
+  
+    <defs><clipPath id="inner"><circle cx="512" cy="512" r="336"/></clipPath></defs>
+    <g clip-path="url(#inner)">
+      <polyline points="250,292 344,292 384,246 428,342 470,268 506,292 774,292"
+        fill="none" stroke="#4FA3E0" stroke-width="24"
+        stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="304" y="566" width="50" height="40" rx="18" fill="#EAF4FF"/>
+      <rect x="670" y="566" width="50" height="40" rx="18" fill="#EAF4FF"/>
+      <path d="M290 772 L290 652 Q290 618 330 608 L374 528 Q388 496 422 490
+               L602 490 Q636 496 650 528 L694 608 Q734 618 734 652 L734 772
+               Q734 802 700 802 L324 802 Q290 802 290 772 Z" fill="#EAF4FF"/>
+      <path d="M440 588 Q440 554 476 550 L548 550 Q584 554 584 588 L592 670 L432 670 Z"
+            fill="#0B2338"/>
+      <rect x="320" y="680" width="84" height="42" rx="21" fill="#0B2338"/>
+      <rect x="620" y="680" width="84" height="42" rx="21" fill="#0B2338"/>
+      <rect x="452" y="718" width="120" height="56" rx="18" fill="#0B2338"/>
+    </g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#0B2338"/>
+  <circle cx="512" cy="512" r="372" fill="none" stroke="#EAF4FF" stroke-width="54"/>
+  
+    <defs><clipPath id="inner"><circle cx="512" cy="512" r="336"/></clipPath></defs>
+    <g clip-path="url(#inner)">
+      <polyline points="250,300 350,300 392,252 438,352 480,276 516,300 774,300"
+        fill="none" stroke="#4FA3E0" stroke-width="26"
+        stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="none" stroke="#EAF4FF" stroke-width="50" stroke-linecap="round">
+        <circle cx="512" cy="606" r="196"/>
+        <circle cx="512" cy="606" r="74"/>
+        <line x1="512" y1="532" x2="512" y2="414"/>
+        <line x1="448" y1="648" x2="352" y2="714"/>
+        <line x1="576" y1="648" x2="672" y2="714"/>
+      </g>
+    </g>
+</svg>

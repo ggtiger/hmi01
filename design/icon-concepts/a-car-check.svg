@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="#F4F7FC"/>
+  <circle cx="512" cy="512" r="372" fill="none" stroke="#1C4B85" stroke-width="54"/>
+  
+    <defs><clipPath id="inner"><circle cx="512" cy="512" r="336"/></clipPath></defs>
+    <path d="M350 300 L446 396 L616 196" fill="none" stroke="#1C4B85" stroke-width="78"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <g clip-path="url(#inner)">
+    <rect x="300" y="548" width="52" height="40" rx="18" fill="#1C4B85"/>
+    <rect x="672" y="548" width="52" height="40" rx="18" fill="#1C4B85"/>
+    <path d="M284 756 L284 632 Q284 596 326 586 L372 500 Q386 468 422 462
+             L602 462 Q638 468 652 500 L698 586 Q740 596 740 632 L740 756
+             Q740 788 706 788 L318 788 Q284 788 284 756 Z" fill="#1C4B85"/>
+    <path d="M438 562 Q438 526 476 522 L548 522 Q586 526 586 562 L594 650 L430 650 Z"
+          fill="#F4F7FC"/>
+    <rect x="316" y="662" width="88" height="44" rx="22" fill="#F4F7FC"/>
+    <rect x="620" y="662" width="88" height="44" rx="22" fill="#F4F7FC"/>
+    <rect x="452" y="702" width="120" height="58" rx="18" fill="#F4F7FC"/>
+  </g>
+</svg>

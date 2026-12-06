@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" rx="220" fill="#F7FAFF"/>
+
+  <circle cx="512" cy="512" r="390" fill="none" stroke="#2E5FA3" stroke-width="46"/>
+
+  <!-- 车头 -->
+  <g>
+    <!-- 车身轮廓 -->
+    <path d="M286 646 L286 530 Q286 494 322 484 L372 472 L404 402 Q416 368 452 368
+             L572 368 Q608 368 620 402 L652 472 L702 484 Q738 494 738 530 L738 646
+             Q738 686 698 686 L326 686 Q286 686 286 646 Z" fill="#2E5FA3"/>
+    <!-- 前挡风 -->
+    <path d="M452 394 Q440 394 434 416 L408 474 L616 474 L590 416 Q584 394 572 394 Z" fill="#F7FAFF"/>
+    <!-- 大灯 -->
+    <path d="M310 512 L386 500 L386 546 L310 558 Z" fill="#F7FAFF"/>
+    <path d="M714 512 L638 500 L638 546 L714 558 Z" fill="#F7FAFF"/>
+    <!-- 格栅 -->
+    <rect x="444" y="562" width="136" height="58" rx="16" fill="#F7FAFF"/>
+    <g stroke="#2E5FA3" stroke-width="10">
+      <line x1="462" y1="580" x2="562" y2="580"/>
+      <line x1="462" y1="602" x2="562" y2="602"/>
+    </g>
+    <!-- 车轮 -->
+    <rect x="246" y="626" width="72" height="76" rx="22" fill="#2E5FA3"/>
+    <rect x="706" y="626" width="72" height="76" rx="22" fill="#2E5FA3"/>
+  </g>
+
+  <!-- 白色大勾 -->
+  <path d="M390 524 L468 602 L634 414" fill="none" stroke="#FFFFFF" stroke-width="74"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

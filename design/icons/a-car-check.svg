@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" rx="220" fill="#F7FAFF"/>
+
+  <!-- 外环 -->
+  <circle cx="512" cy="512" r="388" fill="none" stroke="#2E5FA3" stroke-width="52"/>
+
+  <!-- 检测合格勾 -->
+  <path d="M352 304 L448 400 L626 228" fill="none" stroke="#2E5FA3" stroke-width="80"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 汽车侧影 -->
+  <g>
+    <path d="M240 700 L240 630 Q242 602 272 596 L370 574 L442 486 Q458 464 484 464
+             L622 464 Q650 466 666 490 L720 578 L760 588 Q792 596 794 626 L794 700 Z" fill="#2E5FA3"/>
+    <!-- 车窗 -->
+    <path d="M498 480 L612 480 Q624 481 630 492 L664 552 L498 552 Z" fill="#F7FAFF"/>
+    <path d="M484 480 L452 480 Q442 482 436 494 L402 552 L484 552 Z" fill="#F7FAFF"/>
+    <!-- 轮拱 -->
+    <circle cx="352" cy="706" r="82" fill="#F7FAFF"/>
+    <circle cx="690" cy="706" r="82" fill="#F7FAFF"/>
+    <!-- 轮胎 -->
+    <circle cx="352" cy="706" r="64" fill="#2E5FA3"/>
+    <circle cx="690" cy="706" r="64" fill="#2E5FA3"/>
+    <circle cx="352" cy="706" r="29" fill="#F7FAFF"/>
+    <circle cx="690" cy="706" r="29" fill="#F7FAFF"/>
+  </g>
+
+  <!-- 地面线 -->
+  <line x1="336" y1="812" x2="688" y2="812" stroke="#7BA6DA" stroke-width="14" stroke-linecap="round"/>
+</svg>

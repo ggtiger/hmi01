@@ -429,11 +429,8 @@ export default function SteeringTestPage() {
         >
           {testing ? t('停止测试') : t('开始测试')}
         </button>
-        <button onClick={() => addRecord('自由转角', freeAngle)} disabled={freeAngle === null} className="glass-action !h-[50px] min-w-[88px]">
-          {t('记录')}
-        </button>
-        <button onClick={exportExcel} disabled={records.length === 0 && trend.length === 0} className="glass-action !h-[50px] min-w-[88px]">
-          {t('导出')}
+        <button onClick={exportExcel} disabled={records.length === 0 && trend.length === 0} className="glass-action !h-[50px] min-w-[104px]">
+          {t('导出 Excel')}
         </button>
         <button onClick={clearAll} className="glass-action !h-[50px] min-w-[88px]">
           {t('清空')}
