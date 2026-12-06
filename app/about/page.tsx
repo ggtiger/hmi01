@@ -100,9 +100,6 @@ export default function AboutPage() {
             <img src="/icon.png" alt="" className="h-16 w-16 rounded-[16px] shadow-md" />
             <div className="min-w-0">
               <div className="text-[20px] font-black tracking-tight text-[#0e2133]">
-                {t('智能驾驶舱检测系统')}
-              </div>
-              <div className="mt-0.5 text-[11.5px] leading-snug text-slate-500">
                 {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
               </div>
               <div className="mt-1 text-[8px] leading-relaxed tracking-[1.5px] text-slate-400">
@@ -262,7 +259,7 @@ export default function AboutPage() {
       </div>
 
       <div className="flex flex-shrink-0 items-center justify-between px-1 text-[9.5px] text-slate-400">
-        <span>© 2026 {t('智能驾驶舱检测系统')}</span>
+        <span>© 2026 {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}</span>
         <span>{t('保留所有权利')} · DUAL-BOARD CONSOLE</span>
       </div>
     </div>

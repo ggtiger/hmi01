@@ -24,36 +24,42 @@ export default function AppReady() {
         console.warn('[AppReady] 设置恢复失败：', err)
       }
 
-      try {
-        const { startupUpdateCheck } = await import('@/lib/updater')
-        const { invoke } = await import('@tauri-apps/api/core')
-        const { useUpdaterStore } = await import('@/lib/store/updater-store')
+      // 开发模式不检查/应用 server 热更新：
+      // 否则 target/debug/server 会被生产包覆盖，WebView 跳到生产 server，源码改动看起来“消失”。
+      if (process.env.NODE_ENV === 'production') {
+        try {
+          const { startupUpdateCheck } = await import('@/lib/updater')
+          const { invoke } = await import('@tauri-apps/api/core')
+          const { useUpdaterStore } = await import('@/lib/store/updater-store')
 
-        // Windows 上 apply 需要更长时间（停 server + 等待句柄释放 + 重启）
-        const isWindows = navigator.userAgent.includes('Windows')
-        const timeoutMs = isWindows ? 45000 : 30000
+          // Windows 上 apply 需要更长时间（停 server + 等待句柄释放 + 重启）
+          const isWindows = navigator.userAgent.includes('Windows')
+          const timeoutMs = isWindows ? 45000 : 30000
 
-        await Promise.race([
-          startupUpdateCheck(
-            // splash 进度回调
-            async (status, progress, detail) => {
-              try {
-                await invoke('update_splash', { status, progress, detail })
-              } catch {}
-            },
-            // 发现全量更新回调
-            (info) => {
-              useUpdaterStore.getState().setAvailable(info)
-            }
-          ),
-          // 超时保护
-          new Promise<boolean>((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), timeoutMs)
-          ),
-        ])
-      } catch (err) {
-        // 超时或失败，不阻塞启动
-        console.warn('[AppReady] Startup update check skipped:', err)
+          await Promise.race([
+            startupUpdateCheck(
+              // splash 进度回调
+              async (status, progress, detail) => {
+                try {
+                  await invoke('update_splash', { status, progress, detail })
+                } catch {}
+              },
+              // 发现全量更新回调
+              (info) => {
+                useUpdaterStore.getState().setAvailable(info)
+              }
+            ),
+            // 超时保护
+            new Promise<boolean>((_, reject) =>
+              setTimeout(() => reject(new Error('timeout')), timeoutMs)
+            ),
+          ])
+        } catch (err) {
+          // 超时或失败，不阻塞启动
+          console.warn('[AppReady] Startup update check skipped:', err)
+        }
+      } else {
+        console.log('[AppReady] Dev mode — skip startup update check')
       }
 
       // 无论成功失败都调用 app_ready 关闭 splash

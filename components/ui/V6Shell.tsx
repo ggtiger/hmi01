@@ -33,8 +33,12 @@ function BootScreen() {
     <div className="fixed inset-0 z-[600] flex items-center justify-center bg-[radial-gradient(900px_500px_at_50%_0%,rgba(8,145,178,.16),transparent_62%),linear-gradient(180deg,#f7fbfe,#e3edf6)]">
       <div className="flex flex-col items-center gap-3 rounded-[20px] border border-white/95 bg-white/75 px-12 py-9 shadow-[0_24px_70px_rgba(31,86,130,.18)] backdrop-blur-xl">
         <img src="/icon.png" alt="" className="w-16 h-16 rounded-[18px] shadow-lg animate-pulse" />
-        <div className="text-[19px] font-black text-[#0f2233]">智能驾驶舱检测系统</div>
-        <div className="text-[10px] tracking-[3px] text-slate-400">DUAL-BOARD CONSOLE</div>
+        <div className="text-[19px] font-black text-[#0f2233]">汽车智能驾驶舱踏板-方向盘性能检测系统</div>
+        <div className="text-center text-[8px] leading-relaxed tracking-[1.5px] text-slate-400">
+          AUTOMOTIVE COCKPIT PEDAL &amp; STEERING WHEEL
+          <br />
+          PERFORMANCE TEST SYSTEM
+        </div>
         <div className="mt-2 h-8 w-8 rounded-full border-[3px] border-[rgba(8,145,178,.18)] border-t-[#0891b2] animate-spin" />
         <div className="text-[11px] font-label-sm text-slate-500">正在初始化设备通信…</div>
         <div className="h-1 w-60 overflow-hidden rounded-full bg-[rgba(15,80,120,.09)]">
@@ -151,8 +155,13 @@ export default function V6Shell({ children }: { children: React.ReactNode }) {
           onClick={() => allowedNav[0] && router.push(allowedNav[0].href)}
           className="flex items-center gap-2.5 flex-shrink-0"
         >
-          <img src="/icon.png" alt={t('智能驾驶舱检测系统')} className="w-8 h-8 rounded-[9px] shadow" />
-          <span className="text-[14px] font-black text-[#0f2233] tracking-tight">{t('智能驾驶舱检测系统')}</span>
+          <img src="/icon.png" alt={t('汽车智能驾驶舱踏板-方向盘性能检测系统')} className="w-8 h-8 rounded-[9px] shadow flex-shrink-0" />
+          <span
+            className="whitespace-nowrap text-[10px] xl:text-[11px] font-black leading-none text-[#0f2233] tracking-tight"
+            title={t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
+          >
+            {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
+          </span>
         </button>
 
         <div className="flex items-center gap-1.5 ml-1">

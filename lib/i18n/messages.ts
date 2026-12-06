@@ -8,7 +8,6 @@
  */
 export const EN: Record<string, string> = {
   // ===== 通用 =====
-  '智能驾驶舱检测系统': 'Intelligent Cockpit Inspection System',
   '连接设备': 'Connect',
   '断开连接': 'Disconnect',
   '连接中...': 'Connecting...',
@@ -346,8 +345,6 @@ export const EN: Record<string, string> = {
   '数据存储': 'Storage',
   '本地 SQLite': 'Local SQLite',
   'Xdesin TCP · AES-128-CTR': 'Xdesin TCP · AES-128-CTR',
-  '智能驾驶舱检测系统 · 踏板 / 转盘综合检测':
-    'Intelligent Cockpit Inspection System · Pedal / Steering Inspection',
   '图 片': '',
   '教学动画 / 图片': 'Tutorial animations / images',
   '校准步骤': 'Calibration steps',

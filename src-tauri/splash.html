@@ -178,9 +178,10 @@ body::before {
 
 /* ═══ 文字 ═══ */
 .logo {
-  font-size: 28px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.3px;
+  line-height: 1.35;
   margin-bottom: 6px;
   background: linear-gradient(135deg, var(--text-color), var(--primary));
   -webkit-background-clip: text;
@@ -188,10 +189,11 @@ body::before {
   background-clip: text;
 }
 .subtitle {
-  font-size: 12px;
+  font-size: 8px;
+  line-height: 1.6;
   color: var(--text-muted);
-  margin-bottom: 40px;
-  letter-spacing: 3px;
+  margin-bottom: 32px;
+  letter-spacing: 1.5px;
   text-transform: uppercase;
 }
 
@@ -267,11 +269,11 @@ body::before {
 <div class="splash-container">
   <div class="icon-wrap">
     <div class="icon-ring"></div>
-    <img class="icon-img" id="app-icon" alt="智能驾驶舱检测系统">
+    <img class="icon-img" id="app-icon" alt="汽车智能驾驶舱踏板-方向盘性能检测系统">
   </div>
-  <div class="logo">智能驾驶舱检测系统</div>
-  <div class="subtitle">机动车角度综合校准装置</div>
-  <div id="status" class="status">正在启动...</div>
+  <div class="logo">汽车智能驾驶舱踏板-方向盘性能检测系统</div>
+  <div class="subtitle">AUTOMOTIVE COCKPIT PEDAL &amp; STEERING WHEEL<br>PERFORMANCE TEST SYSTEM</div>
+  <div id="status" class="status">正在初始化设备通信…</div>
   <div id="progress-track" class="progress-track pulse"><div id="bar" class="progress-bar"></div></div>
   <div id="detail" class="detail"></div>
   <button id="retry-btn" class="retry-btn" onclick="retryStartup()">重试</button>

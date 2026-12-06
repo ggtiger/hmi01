@@ -312,10 +312,10 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
               {activeTab === 'about' && (
                 <div className="space-y-3 text-sm">
                   <div className="flex items-center gap-3 mb-4">
-                    <img src="/icon.png" alt="智能驾驶舱检测系统" className="w-10 h-10 rounded-lg" />
+                    <img src="/icon.png" alt="汽车智能驾驶舱踏板-方向盘性能检测系统" className="w-10 h-10 rounded-lg" />
                     <div>
-                      <h3 className="font-bold text-base text-primary">智能驾驶舱检测系统</h3>
-                      <p className="text-slate-500">汽车智能驾驶舱踏板-方向盘性能检测系统</p>
+                      <h3 className="font-bold text-base text-primary">汽车智能驾驶舱踏板-方向盘性能检测系统</h3>
+                      <p className="text-slate-500">机动车角度综合校准装置</p>
                     </div>
                   </div>
                   <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-slate-600">

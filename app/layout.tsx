@@ -4,8 +4,8 @@ import V6Shell from '@/components/ui/V6Shell'
 import AppReady from '@/components/AppReady'
 
 export const metadata: Metadata = {
-  title: '智能驾驶舱检测系统',
-  description: '智能驾驶舱检测系统 - 踏板/转盘综合检测与遥测监控',
+  title: '汽车智能驾驶舱踏板-方向盘性能检测系统',
+  description: '汽车智能驾驶舱踏板-方向盘性能检测系统 - 踏板/转盘综合检测与遥测监控',
 }
 
 export const viewport: Viewport = {

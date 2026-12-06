@@ -177,8 +177,8 @@ export default function HelpPage() {
                     <div className="flex items-center gap-3">
                       <img src="/icon.png" alt="" className="w-16 h-16 rounded-2xl shadow-md" />
                       <div>
-                        <div className="text-[17px] font-black text-primary">{t('智能驾驶舱检测系统')}</div>
-                        <div className="font-label-sm text-slate-500">{t('智能驾驶舱检测系统 · 踏板 / 转盘综合检测')}</div>
+                        <div className="text-[17px] font-black text-primary">{t('汽车智能驾驶舱踏板-方向盘性能检测系统')}</div>
+                        <div className="font-label-sm text-slate-500">{t('机动车角度综合校准装置')}</div>
                       </div>
                     </div>
                     <div className="rounded-xl overflow-hidden border border-white/90">

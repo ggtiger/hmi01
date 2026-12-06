@@ -66,6 +66,12 @@ export interface SideSnapshotState {
 const MAX_TREND = 100
 const MAX_EVENTS = 100
 
+/** 趋势时间标签：HH:MM:SS（跨小时测试必须带小时，避免同一分钟内混淆） */
+export function formatTrendLabel(date: Date): string {
+  const pad = (n: number) => n.toString().padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 /** 单侧工作区参数 */
 export interface SideParams {
   pushDist: string      // 推出距离 mm（0-500）
@@ -161,10 +167,7 @@ export const usePedalStore = create<PedalStore>((set) => ({
   pushTrends: (samples) =>
     set((s) => {
       const now = new Date()
-      const label = `${now.getMinutes().toString().padStart(2, '0')}:${now
-        .getSeconds()
-        .toString()
-        .padStart(2, '0')}`
+      const label = formatTrendLabel(now)
       const trends = { ...s.trends }
       ;(['A', 'B'] as PedalSide[]).forEach((side) => {
         const sample = samples[side]

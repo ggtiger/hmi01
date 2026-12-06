@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { usePedalStore } from '../lib/store/pedal-store.ts'
+import { usePedalStore, formatTrendLabel } from '../lib/store/pedal-store.ts'
+
+test('trend labels include hour to disambiguate across hour boundaries', () => {
+  assert.equal(formatTrendLabel(new Date(2026, 11, 6, 16, 48, 5)), '16:48:05')
+  assert.equal(formatTrendLabel(new Date(2026, 11, 6, 9, 3, 12)), '09:03:12')
+})
 
 test('session, snapshots and avg force persist in the store across component unmounts', () => {
   const store = usePedalStore.getState()

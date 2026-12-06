@@ -110,9 +110,9 @@ export default function TopAppBar() {
         className="text-lg font-black text-primary tracking-tighter flex items-center flex-shrink-0 min-w-0"
         title={t('命令监测')}
       >
-        <img src="/icon.png" alt={t('智能驾驶舱检测系统')} className="w-7 h-7 mr-2 rounded flex-shrink-0" />
+        <img src="/icon.png" alt={t('汽车智能驾驶舱踏板-方向盘性能检测系统')} className="w-7 h-7 mr-2 rounded flex-shrink-0" />
         <span className={`truncate max-w-[260px] ${locale === 'en' ? 'hidden xl:inline' : ''}`}>
-          {t('智能驾驶舱检测系统')}
+          {t('汽车智能驾驶舱踏板-方向盘性能检测系统')}
         </span>
       </Link>
 

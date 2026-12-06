@@ -26,7 +26,7 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     setSetting(STORAGE_KEY, locale)
     if (typeof document !== 'undefined') {
       document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
-      document.title = translate(locale, '智能驾驶舱检测系统')
+      document.title = translate(locale, '汽车智能驾驶舱踏板-方向盘性能检测系统')
     }
     set({ locale })
   },
@@ -38,7 +38,7 @@ export const useI18nStore = create<I18nState>((set, get) => ({
       const locale: Locale = saved === 'en' || saved === 'zh' ? saved : 'zh'
       if (typeof document !== 'undefined') {
         document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
-        document.title = translate(locale, '智能驾驶舱检测系统')
+        document.title = translate(locale, '汽车智能驾驶舱踏板-方向盘性能检测系统')
       }
       set({ locale, hydrated: true })
     })()

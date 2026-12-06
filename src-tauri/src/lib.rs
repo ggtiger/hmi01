@@ -460,7 +460,7 @@ fn download_runtime(app: &tauri::AppHandle, name: &str, label: &str, url: &str) 
     let total_mb = total as f64 / 1024.0 / 1024.0;
     println!("[XdesinHMI] Downloading {} from {} ({:.1} MB)", label, url, total_mb);
 
-    splash_update(app, &format!("正在下载 {}...", label), 0, &format!("{:.1} MB", total_mb));
+    splash_update(app, &format!("正在下载 {}…", label), 0, &format!("{:.1} MB", total_mb));
     splash_check(app, name, "downloading");
 
     let curl = curl_cmd();
@@ -517,7 +517,7 @@ fn download_runtime(app: &tauri::AppHandle, name: &str, label: &str, url: &str) 
                 let dl_mb = downloaded as f64 / 1024.0 / 1024.0;
                 splash_update(
                     app,
-                    &format!("正在下载 {}...", label),
+                    &format!("正在下载 {}…", label),
                     progress,
                     &format!("{:.1} / {:.1} MB  ({:.1} MB/s)", dl_mb, total_mb, speed_mb),
                 );
@@ -528,7 +528,7 @@ fn download_runtime(app: &tauri::AppHandle, name: &str, label: &str, url: &str) 
     }
 
     // 解压
-    splash_update(app, &format!("正在解压 {}...", label), 100, "请稍候...");
+    splash_update(app, &format!("正在解压 {}…", label), 100, "请稍候…");
     std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
 
     let strip = 1;
@@ -731,12 +731,12 @@ fn run_production_startup(handle: &tauri::AppHandle) {
     startup_log("=== XdesinHMI startup ===");
     startup_log(&format!("Platform: {}-{}", platform_name(), std::env::consts::ARCH));
 
-    splash_update(handle, "正在检查环境...", 20, "");
+    splash_update(handle, "正在检查环境…", 20, "");
 
     let node_present = find_node(handle).is_some();
     startup_log(&format!("Node.js present: {}", node_present));
     if !node_present {
-        splash_update(handle, "正在准备运行环境...", 30, "首次启动需要下载，请稍候");
+        splash_update(handle, "正在准备运行环境…", 30, "首次启动需要下载，请稍候");
         startup_log(&format!("Downloading Node.js from: {}", node_download_url()));
         match download_runtime(handle, "node", "Node.js", &node_download_url()) {
             Ok(_) => {
@@ -756,7 +756,7 @@ fn run_production_startup(handle: &tauri::AppHandle) {
 
     startup_log("All runtimes ready");
     splash_update(handle, "环境就绪", 70, "");
-    splash_update(handle, "正在启动服务...", 75, "");
+    splash_update(handle, "正在启动服务…", 75, "");
 
     let (child, port) = start_server(handle);
 
@@ -777,7 +777,7 @@ fn run_production_startup(handle: &tauri::AppHandle) {
 
     wait_for_server(port);
 
-    splash_update(handle, "即将就绪...", 80, "");
+    splash_update(handle, "即将就绪…", 80, "");
     if let Some(main) = handle.get_webview_window("main") {
         let url = format!("http://127.0.0.1:{}", port);
         let _ = main.navigate(url.parse().unwrap());
@@ -929,9 +929,9 @@ pub fn run() {
 
                     let h = handle.clone();
                     std::thread::spawn(move || {
-                        splash_update(&h, "正在连接服务...", 30, "");
+                        splash_update(&h, "正在连接服务…", 30, "");
                         wait_for_server(3200);
-                        splash_update(&h, "即将就绪...", 100, "");
+                        splash_update(&h, "即将就绪…", 100, "");
                         if let Some(main) = h.get_webview_window("main") {
                             let _ = main.navigate("http://localhost:3200".parse().unwrap());
                         }
