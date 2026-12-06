@@ -16,28 +16,41 @@ export interface TestRecord {
 
 // 数据库单例
 let db: any = null
+let initPromise: Promise<void> | null = null
 
-// 初始化数据库连接 + 建表
+// 初始化数据库连接 + 建表（共享 Promise，避免并发 ALTER/提前使用未迁移连接）
 export async function initTestDB(): Promise<void> {
-  if (!isTauri() || db) return
-  const Database = (await import('@tauri-apps/plugin-sql')).default
-  db = await Database.load('sqlite:xdesin_records.db')
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS test_records (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      timestamp TEXT NOT NULL,
-      side TEXT NOT NULL,
-      summary TEXT NOT NULL,
-      measure_data TEXT NOT NULL,
-      session_data TEXT,
-      created_at TEXT DEFAULT (datetime('now','localtime'))
-    )
-  `)
-  // 旧版本数据库没有 session_data 列，启动时补列并保留历史记录
-  const columns = await db.select("SELECT name FROM pragma_table_info('test_records')") as Array<{ name: string }>
-  if (!columns.some((c) => c.name === 'session_data')) {
-    await db.execute('ALTER TABLE test_records ADD COLUMN session_data TEXT')
+  if (!isTauri()) return
+  if (!initPromise) {
+    initPromise = (async () => {
+      const Database = (await import('@tauri-apps/plugin-sql')).default
+      const conn = await Database.load('sqlite:xdesin_records.db')
+      await conn.execute(`
+        CREATE TABLE IF NOT EXISTS test_records (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          timestamp TEXT NOT NULL,
+          side TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          measure_data TEXT NOT NULL,
+          session_data TEXT,
+          created_at TEXT DEFAULT (datetime('now','localtime'))
+        )
+      `)
+      // 旧版本数据库没有 session_data 列，启动时补列并保留历史记录
+      const columns = await conn.select(
+        "SELECT name FROM pragma_table_info('test_records')"
+      ) as Array<{ name: string }>
+      if (!columns.some((c) => c.name === 'session_data')) {
+        await conn.execute('ALTER TABLE test_records ADD COLUMN session_data TEXT')
+      }
+      db = conn
+    })().catch((err) => {
+      // 失败后允许下次重试
+      initPromise = null
+      throw err
+    })
   }
+  await initPromise
 }
 
 // 保存一条记录

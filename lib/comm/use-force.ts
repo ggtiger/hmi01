@@ -174,7 +174,19 @@ export function useForce() {
       disconnect: withErrorHandling(ForceService.forceDisconnect),
       zero: withErrorHandling(ForceService.forceZero),
       calibrate: withErrorHandling(ForceService.forceCalibrate),
-      resetMax: withErrorHandling(ForceService.forceResetMax),
+      resetMax: async (channel: ForceChannel) => {
+        await withErrorHandling(ForceService.forceResetMax)(channel)
+        // Rust reset_max 只改后端 max_n，不推送事件；重新拉取状态同步前端 maxN
+        const all = await ForceService.forceGetState().catch(() => null)
+        if (!all) return
+        setStates((prev) => ({
+          A: all['A'] ?? prev.A,
+          B: all['B'] ?? prev.B,
+          STEER: all['STEER'] ?? prev.STEER,
+          SWITCH: all['SWITCH'] ?? prev.SWITCH,
+          TORQUE: all['TORQUE'] ?? prev.TORQUE,
+        }))
+      },
       sendRaw: withErrorHandling(ForceService.forceSendRaw),
       rawMonitor: withErrorHandling(ForceService.forceRawMonitor),
       factoryReset: withErrorHandling(ForceService.forceFactoryReset),

@@ -21,6 +21,8 @@ function SideSummary({
         [t('倾角 X'), fmtNum(side.metrics.tiltX, 3, '°')],
         [t('倾角 Y'), fmtNum(side.metrics.tiltY, 3, '°')],
         [t('垂直测距'), fmtNum(side.metrics.laser, 2, ' mm')],
+        [t('起始高度'), fmtNum(side.metrics.startH, 2, ' mm')],
+        [t('终末高度'), fmtNum(side.metrics.endH, 2, ' mm')],
         [t('高度差'), fmtNum(side.metrics.heightDiff, 2, ' mm')],
         [t('实时力值'), fmtNum(side.metrics.forceLive, 2, ' N')],
         [t('最大力值'), fmtNum(side.metrics.forceMax, 2, ' N')],
@@ -246,8 +248,12 @@ export default function RecordsPage() {
             return (
               <div key={r.id} className="rounded-[12px] border border-white/95 bg-white/50 overflow-hidden">
                 <div className="flex items-center gap-3 px-3 py-2.5">
-                  <span className={`w-9 h-9 rounded-[10px] flex items-center justify-center text-white font-black text-[12px] ${
-                    r.side === 'A' ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)]' : 'bg-[linear-gradient(135deg,#a78bfa,#7c3aed)]'
+                  <span className={`h-9 min-w-9 rounded-[10px] px-1 flex items-center justify-center text-white font-black text-[11px] ${
+                    r.side === 'A'
+                      ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)]'
+                      : r.side === 'B'
+                        ? 'bg-[linear-gradient(135deg,#a78bfa,#7c3aed)]'
+                        : 'bg-[linear-gradient(135deg,#64748b,#334155)]'
                   }`}>
                     {r.side}
                   </span>

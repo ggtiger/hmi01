@@ -7,7 +7,7 @@ import {
 import { useDevice, useForce, mappedDeviceLabel } from '@/lib/comm'
 import {
   usePedalStore, useSettingsStore, forceCoefficient,
-  type MeasurePoint, type PedalSide, type SideParams, type TrendPoint,
+  type MeasurePoint, type PedalSession, type PedalSide, type SideParams, type TrendPoint,
 } from '@/lib/store'
 import EventTimeline from '@/components/ui/EventTimeline'
 import ForceModal from '@/components/ui/ForceModal'
@@ -21,13 +21,6 @@ import {
 
 type Side = PedalSide
 const SIDES: Side[] = ['A', 'B']
-
-interface FieldSnapshot {
-  startH: number | null
-  endH: number | null
-}
-
-const emptySnapshot = (): FieldSnapshot => ({ startH: null, endH: null })
 
 const PHASE_TEXT: Record<string, string> = {
   idle: '待机', leveling: '调平中', pushing: '推出中', stable: '已稳定',
@@ -463,6 +456,9 @@ export default function PedalTestPage() {
     events, pushEvent, clearEvents,
     trends, pushTrends, clearTrend,
     records, addRecord, removeRecord, clearRecords,
+    session, startSession, clearSession,
+    snapshots, setSnapshotField, resetSnapshots,
+    avgForce, setAvgForce,
   } = usePedalStore()
   const forceCoefficients = useSettingsStore((s) => s.forceCoefficients)
 
@@ -470,17 +466,11 @@ export default function PedalTestPage() {
   const [selected, setSelected] = useState<Record<Side, boolean>>({ A: true, B: true })
   const [forceModalOpen, setForceModalOpen] = useState(false)
   const [trendSide, setTrendSide] = useState<Side | null>(null)
-  const [avgForce, setAvgForce] = useState<Record<Side, number | null>>({ A: null, B: null })
   const [guard, setGuard] = useState<string | null>(null)
-  const [snapshots, setSnapshots] = useState<Record<Side, FieldSnapshot>>({
-    A: emptySnapshot(),
-    B: emptySnapshot(),
-  })
   const [recordFilter, setRecordFilter] = useState<'ALL' | Side>('ALL')
   const forceHistory = useRef<Record<Side, number[]>>({ A: [], B: [] })
   const lastTrendPush = useRef(0)
   const lastProcessedEvent = useRef<string | null>(null)
-  const sessionRef = useRef<{ sides: Side[]; startedAt: string } | null>(null)
 
   const makeView = (s: Side): SideView => {
     const board = boards[s]
@@ -528,7 +518,7 @@ export default function PedalTestPage() {
       if (arr.length > 30) arr.shift()
       if (arr.length === 1 || arr.length % 5 === 0) {
         const avg = arr.reduce((a, b) => a + b, 0) / arr.length
-        setAvgForce((prev) => (prev[s] === avg ? prev : { ...prev, [s]: avg }))
+        setAvgForce(s, avg)
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -573,8 +563,8 @@ export default function PedalTestPage() {
     }
   }
 
-  const setField = (s: Side, key: keyof FieldSnapshot, value: number | null) =>
-    setSnapshots((prev) => ({ ...prev, [s]: { ...prev[s], [key]: value } }))
+  const setField = (s: Side, key: 'startH' | 'endH', value: number | null) =>
+    setSnapshotField(s, key, value)
 
   const telemetrySnapshot = (s: Side) => {
     const v = view[s]
@@ -613,7 +603,7 @@ export default function PedalTestPage() {
 
   const clearForce = (side: Side) => {
     forceHistory.current[side] = []
-    setAvgForce((prev) => ({ ...prev, [side]: null }))
+    setAvgForce(side, null)
   }
 
   /** 设置推出距离（显式按钮下发 PEDAL SET PUSH_DIST，范围 0–500mm） */
@@ -624,17 +614,20 @@ export default function PedalTestPage() {
   }
 
   /** 一次测试开始前清空上一轮采集状态（不修改硬件实时读数） */
-  const resetSessionData = () => {
+  const resetSessionData = async () => {
+    clearSession()
     clearRecords()
     clearTrend()
     clearEvents()
-    setSnapshots({ A: emptySnapshot(), B: emptySnapshot() })
-    setAvgForce({ A: null, B: null })
+    resetSnapshots()
+    setAvgForce('A', null)
+    setAvgForce('B', null)
     forceHistory.current = { A: [], B: [] }
     setRecordFilter('ALL')
     lastTrendPush.current = 0
     lastProcessedEvent.current = null
-    for (const s of SIDES) forceActions.resetMax(s).catch(() => {})
+    // await 重置后端最大力值并同步前端 maxN，避免上一轮峰值写进新记录
+    await Promise.all(SIDES.map((s) => forceActions.resetMax(s).catch(() => {})))
   }
 
   const snapshotSide = (s: Side, store: ReturnType<typeof usePedalStore.getState>): TestSessionSide => {
@@ -659,18 +652,19 @@ export default function PedalTestPage() {
   }
 
   /** 测试结束后生成一条合并记录：本次记录 + A/B 数据与趋势 */
-  const saveSession = async (session: { sides: Side[]; startedAt: string }) => {
+  const saveSession = async (session: PedalSession): Promise<boolean> => {
     const store = usePedalStore.getState()
     const sides: TestSession['sides'] = {}
     for (const s of session.sides) sides[s] = snapshotSide(s, store)
     const sideLabel = session.sides.length === 2 ? 'A+B' : session.sides[0]
-    await saveTestRecord({
+    const id = await saveTestRecord({
       timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
       side: sideLabel,
       summary: `踏板测试 · ${sideLabel}`,
       measureData: store.records,
       session: { version: 1, sides },
     }).catch(() => null)
+    return id !== null
   }
 
   const selectedSides = SIDES.filter((s) => selected[s])
@@ -694,33 +688,43 @@ export default function PedalTestPage() {
         setGuard(`${issues.join('；')}，请先完成连接。`)
         return
       }
-      setGuard(null)
-      resetSessionData()
-      sessionRef.current = {
-        sides: selectedSides,
-        startedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
+      // 流程被急停/ABORT 中止后可能留下未保存 session；先保存再开始新测试
+      const previous = usePedalStore.getState().session
+      if (previous) {
+        const saved = await saveSession(previous)
+        if (!saved) {
+          setGuard('上一次测试记录保存失败，请检查本地数据库后重试')
+          return
+        }
       }
+      setGuard(null)
+      await resetSessionData()
+      startSession(selectedSides)
       for (const s of selectedSides) {
         await actions.pedalSelect(s)
         await actions.pedalStart(s)
         setPhase(s, 'leveling')
       }
     } else {
-      const session = sessionRef.current
-      for (const s of runningSelected) {
-        await actions.pedalStop(s)
+      // 按开始测试时的侧停止，避免中途取消勾选后另一侧仍在运行
+      const session = usePedalStore.getState().session
+      const stopSides = session?.sides ?? runningSelected
+      for (const s of stopSides) {
+        if (usePedalStore.getState().sides[s].phase !== 'idle') {
+          await actions.pedalStop(s)
+        }
         setPhase(s, 'idle')
       }
       if (session) {
-        await saveSession(session)
-        sessionRef.current = null
+        const saved = await saveSession(session)
+        if (saved) clearSession()
+        else setGuard('测试记录保存失败，请检查本地数据库后重试')
       }
     }
   })
 
   const clearAll = () => {
-    sessionRef.current = null
-    resetSessionData()
+    void resetSessionData()
   }
 
   const visibleRecords = recordFilter === 'ALL' ? records : records.filter((r) => r.side === recordFilter)
@@ -925,7 +929,11 @@ export default function PedalTestPage() {
               >
                 {t9n('导出 Excel')}
               </button>
-              <button onClick={clearAll} disabled={records.length === 0} className="glass-btn !h-6 !px-2 !text-[10px]">
+              <button
+                onClick={clearAll}
+                disabled={records.length === 0 || runningSelected.length > 0}
+                className="glass-btn !h-6 !px-2 !text-[10px] disabled:cursor-not-allowed disabled:opacity-40"
+              >
                 {t9n('清空')}
               </button>
             </div>
@@ -1018,7 +1026,11 @@ export default function PedalTestPage() {
                 </span>
                 {runLabel}
               </button>
-              <button onClick={clearAll} className="glass-action !h-[42px] !px-3 !text-[12px]">
+              <button
+                onClick={clearAll}
+                disabled={runningSelected.length > 0}
+                className="glass-action !h-[42px] !px-3 !text-[12px] disabled:cursor-not-allowed disabled:opacity-40"
+              >
                 {t9n('清空')}
               </button>
             </div>

@@ -8,6 +8,7 @@ export {
   type RecordPointKey,
   type MeasurePoint,
   type TrendPoint,
+  type PedalSession,
   RECORD_POINT_LABELS,
 } from './pedal-store'
 export { useMotorStore, MOTOR_AXES, AXIS_LABELS } from './motor-store'

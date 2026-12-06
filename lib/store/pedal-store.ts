@@ -53,6 +53,16 @@ export interface TrendPoint {
   force_n: number | null
 }
 
+export interface PedalSession {
+  sides: PedalSide[]
+  startedAt: string
+}
+
+export interface SideSnapshotState {
+  startH: number | null
+  endH: number | null
+}
+
 const MAX_TREND = 100
 const MAX_EVENTS = 100
 
@@ -94,6 +104,20 @@ interface PedalStore {
   addRecord: (p: Omit<MeasurePoint, 'index'>) => void
   removeRecord: (index: number) => void
   clearRecords: () => void
+
+  /** 正在进行的测试会话（跨页面保留，避免切页后停止测试丢记录） */
+  session: PedalSession | null
+  startSession: (sides: PedalSide[]) => void
+  clearSession: () => void
+
+  /** 起止高度快照：测试中跨页面保留 */
+  snapshots: Record<PedalSide, SideSnapshotState>
+  setSnapshotField: (side: PedalSide, key: keyof SideSnapshotState, value: number | null) => void
+  resetSnapshots: () => void
+
+  /** 均匀力值滑动均值：测试中跨页面保留 */
+  avgForce: Record<PedalSide, number | null>
+  setAvgForce: (side: PedalSide, value: number | null) => void
 }
 
 function defaultSide(): SideState {
@@ -177,4 +201,34 @@ export const usePedalStore = create<PedalStore>((set) => ({
         .map((r, i) => ({ ...r, index: i + 1 })),
     })),
   clearRecords: () => set({ records: [] }),
+
+  session: null,
+  startSession: (sides) =>
+    set({
+      session: {
+        sides: [...sides],
+        startedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
+      },
+    }),
+  clearSession: () => set({ session: null }),
+
+  snapshots: {
+    A: { startH: null, endH: null },
+    B: { startH: null, endH: null },
+  },
+  setSnapshotField: (side, key, value) =>
+    set((s) => ({
+      snapshots: { ...s.snapshots, [side]: { ...s.snapshots[side], [key]: value } },
+    })),
+  resetSnapshots: () =>
+    set({
+      snapshots: {
+        A: { startH: null, endH: null },
+        B: { startH: null, endH: null },
+      },
+    }),
+
+  avgForce: { A: null, B: null },
+  setAvgForce: (side, value) =>
+    set((s) => (s.avgForce[side] === value ? s : { avgForce: { ...s.avgForce, [side]: value } })),
 }))

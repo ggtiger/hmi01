@@ -14,6 +14,7 @@
     "start:prod": "HOSTNAME=${HOSTNAME:-0.0.0.0} node .next/standalone/$(find .next/standalone -maxdepth 10 -name server.js -not -path '*/node_modules/*' -type f | head -1 | xargs dirname)/server.js",
     "mock:device": "node scripts/mock-device-server.js",
     "mock:test": "node scripts/mock-smoke-test.js",
+    "test:session": "node --experimental-strip-types --test scripts/session-record.test.mjs scripts/pedal-session-store.test.mjs",
     "release:version": "node scripts/set-release-version.mjs",
     "release:configure": "node scripts/configure-release.mjs",
     "release:server": "node scripts/publish-server-update.mjs --mode server",
