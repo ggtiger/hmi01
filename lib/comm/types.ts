@@ -180,7 +180,7 @@ export type ForceChannel = 'A' | 'B' | 'STEER' | 'SWITCH' | 'TORQUE';
 export const FORCE_CHANNEL_LABELS: Record<ForceChannel, string> = {
   A: '模块 A（踏板 A 加载力）',
   B: '模块 B（踏板 B 加载力）',
-  STEER: '倾角模块（转盘 X/Y）',
+  STEER: '倾向角（转盘 X/Y）',
   SWITCH: '二路开关（加载控制）',
   TORQUE: '转向力（转盘力值）',
 };
@@ -224,6 +224,12 @@ export interface ForceChannelState {
   latestAngle: AngleData | null;
   /** SWITCH 通道：开关状态 */
   switchState: SwitchState | null;
+  /** 是否正在自动重连 */
+  reconnecting: boolean;
+  /** 已尝试的自动重连次数 */
+  reconnectAttempts: number;
+  /** 自动重连多次失败后的错误提示 */
+  reconnectError: string | null;
 }
 
 /** force-data 事件负载 */
@@ -246,6 +252,9 @@ export const DEFAULT_FORCE_STATE: ForceChannelState = {
   maxN: 0,
   latestAngle: null,
   switchState: null,
+  reconnecting: false,
+  reconnectAttempts: 0,
+  reconnectError: null,
 };
 
 // ===== 二路开关模块（SWITCH 通道，EE 协议） =====

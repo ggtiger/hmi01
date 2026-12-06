@@ -26,11 +26,11 @@ interface MockDevice extends ForceDeviceInfo {
 }
 
 const DEVICES: MockDevice[] = [
-  { channel: 'A', id: 'mock-dsx-weight-a', name: 'DSX_weight_A', address: 'C0:FF:EE:00:00:A1', rssi: -48 },
-  { channel: 'B', id: 'mock-dsx-weight-b', name: 'DSX_weight_B', address: 'C0:FF:EE:00:00:B2', rssi: -55 },
-  { channel: 'STEER', id: 'mock-dsx-angle-01', name: 'DSX_angle_01', address: 'C0:FF:EE:00:00:C3', rssi: -61 },
+  { channel: 'A', id: 'mock-dsx-weight-a', name: 'WEIGHT_S02', address: 'C0:FF:EE:00:00:A1', rssi: -48 },
+  { channel: 'B', id: 'mock-dsx-weight-b', name: 'WEIGHT_S01', address: 'C0:FF:EE:00:00:B2', rssi: -55 },
+  { channel: 'STEER', id: 'mock-dsx-angle-01', name: 'DSJH_B006', address: 'C0:FF:EE:00:00:C3', rssi: -61 },
   { channel: 'SWITCH', id: 'mock-dsx-switch-01', name: 'DSX_switch_01', address: 'C0:FF:EE:00:00:D4', rssi: -67 },
-  { channel: 'TORQUE', id: 'mock-dsx-torque-01', name: 'DSX_torque_01', address: 'C0:FF:EE:00:00:E5', rssi: -58 },
+  { channel: 'TORQUE', id: 'mock-dsx-torque-01', name: 'WEIGHT_S03', address: 'C0:FF:EE:00:00:E5', rssi: -58 },
 ];
 
 function emptyState(): ForceChannelState {
@@ -42,6 +42,9 @@ function emptyState(): ForceChannelState {
     maxN: 0,
     latestAngle: null,
     switchState: null,
+    reconnecting: false,
+    reconnectAttempts: 0,
+    reconnectError: null,
   };
 }
 

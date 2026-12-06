@@ -28,6 +28,13 @@ const NUS_TX_CHAR_UUID: &str = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 pub const CHANNELS: [&str; 5] = ["A", "B", "STEER", "SWITCH", "TORQUE"];
 
+/// 自动重连次数与间隔（秒）：5 次，间隔 1/3/5/10/15 秒
+const RECONNECT_DELAYS_SECS: [u64; 5] = [1, 3, 5, 10, 15];
+/// 探活检查周期（秒）
+const LIVENESS_INTERVAL_SECS: u64 = 5;
+/// 数据流通道超过该时长无通知判定链路异常（秒）
+const DATA_STALE_SECS: u64 = 15;
+
 // ============ 数据结构 ============
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +62,12 @@ pub struct ForceChannelState {
     pub latest_angle: Option<AngleData>,
     /// SWITCH 通道：两路开关状态
     pub switch_state: Option<SwitchState>,
+    /// 是否正在自动重连
+    pub reconnecting: bool,
+    /// 已尝试的自动重连次数
+    pub reconnect_attempts: u32,
+    /// 自动重连多次失败后的错误提示
+    pub reconnect_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +124,22 @@ struct ChannelInner {
     /// 手动调试：原始数据监视（每帧通知的原始 hex 全量上报）
     debug_raw: bool,
     rx_buf: Vec<u8>,
+    /// 最近一次收到通知的时刻（探活：长时间无数据判定链路异常）
+    last_rx_at: Option<Instant>,
+    /// 自动重连：用户显式断开后置 false，连接建立后置 true
+    auto_reconnect: bool,
+    /// 自动重连目标设备（scan 返回的平台标识）
+    reconnect_device_id: String,
+    /// 自动重连状态（前端展示）
+    reconnecting: bool,
+    reconnect_attempts: u32,
+    reconnect_error: Option<String>,
+    /// 自动重连任务是否在跑（防止通知循环/探活循环重复拉起）
+    reconnect_task_running: bool,
+    /// 连接代次：每次连接成功 +1，旧的通知/探活循环据此自动退出
+    epoch: u64,
+    /// 蓝牙适配器句柄（自动重连复用，避免重建 Manager 丢失设备缓存）
+    adapter: Option<Arc<Mutex<Option<Adapter>>>>,
 }
 
 impl ChannelInner {
@@ -123,6 +152,9 @@ impl ChannelInner {
             max_n: self.max_n,
             latest_angle: self.latest_angle.clone(),
             switch_state: self.switch_state.clone(),
+            reconnecting: self.reconnecting,
+            reconnect_attempts: self.reconnect_attempts,
+            reconnect_error: self.reconnect_error.clone(),
         }
     }
 }
@@ -159,7 +191,14 @@ impl ForceManager {
     }
 
     async fn ensure_adapter(&self) -> Result<Adapter, String> {
-        let mut guard = self.adapter.lock().await;
+        Self::ensure_adapter_impl(&self.adapter).await
+    }
+
+    /// 适配器初始化（自由函数版本：自动重连任务只持有 Arc，不持有 &self）
+    async fn ensure_adapter_impl(
+        adapter_arc: &Arc<Mutex<Option<Adapter>>>,
+    ) -> Result<Adapter, String> {
+        let mut guard = adapter_arc.lock().await;
         if let Some(ref a) = *guard {
             return Ok(a.clone());
         }
@@ -227,10 +266,34 @@ impl ForceManager {
     /// 自动扫描 3 秒再找，用户无需手动点「扫描」即可重连。
     pub async fn connect(&self, channel: &str, device_id: &str, app: AppHandle) -> Result<(), String> {
         let channel = Self::normalize_channel(channel)?;
-        let adapter = self.ensure_adapter().await?;
+        // 用户主动连接：开启自动重连并记录目标设备
+        {
+            let mut channels = self.channels.lock().await;
+            if let Some(inner) = channels.get_mut(&channel) {
+                inner.auto_reconnect = true;
+                inner.reconnect_device_id = device_id.to_string();
+                inner.reconnect_attempts = 0;
+                inner.reconnect_error = None;
+                inner.reconnecting = false;
+            }
+        }
+        Self::connect_inner(self.adapter.clone(), self.channels.clone(), &channel, device_id, app)
+            .await
+    }
 
-        // 若该通道已连接，先断开
-        let _ = self.disconnect(&channel, app.clone()).await;
+    /// 连接实现（自由函数版本：自动重连任务只持有 Arc，不持有 &self）
+    async fn connect_inner(
+        adapter_arc: Arc<Mutex<Option<Adapter>>>,
+        channels_arc: Arc<Mutex<HashMap<String, ChannelInner>>>,
+        channel: &str,
+        device_id: &str,
+        app: AppHandle,
+    ) -> Result<(), String> {
+        let channel = channel.to_string();
+        let adapter = Self::ensure_adapter_impl(&adapter_arc).await?;
+
+        // 若该通道已连接，先断开（保留自动重连意图与目标设备）
+        let _ = Self::reset_connection(&channels_arc, &channel, &app, false).await;
 
         // 用平台标识匹配（macOS 不暴露 MAC，address 全零不可用）
         let find_by_id = |peripherals: &[btleplug::platform::Peripheral]| {
@@ -291,14 +354,14 @@ impl ForceManager {
         .await
         {
             Err(_) => {
-                self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+                Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
                 return Err(
                     "连接超时（15 秒）——请确认设备已开机、在通信范围内且未被其他程序占用"
                         .to_string(),
                 );
             }
             Ok(Err(e)) => {
-                self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+                Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
                 return Err(format!("连接设备失败: {}", e));
             }
             Ok(Ok(())) => {}
@@ -311,11 +374,11 @@ impl ForceManager {
         .await
         {
             Err(_) => {
-                self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+                Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
                 return Err("发现服务超时（10 秒）".to_string());
             }
             Ok(Err(e)) => {
-                self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+                Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
                 return Err(format!("发现服务失败: {}", e));
             }
             Ok(Ok(())) => {}
@@ -395,7 +458,7 @@ impl ForceManager {
         let final_write_char = write_char.or(write_char_no_resp);
 
         if notify_candidates.is_empty() {
-            self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+            Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
             let all_chars: Vec<String> = services
                 .iter()
                 .flat_map(|s| s.characteristics.iter().map(|c| c.uuid.to_string()))
@@ -423,7 +486,7 @@ impl ForceManager {
             }
         }
         if subscribed == 0 {
-            self.cleanup_failed_connect(&channel, &peripheral, &app).await;
+            Self::cleanup_failed_connect(&channels_arc, &channel, &peripheral, &app).await;
             return Err("订阅通知失败（所有特征均超时）".to_string());
         }
         log::info!(
@@ -463,21 +526,48 @@ impl ForceManager {
             }
         }
 
+        // 连接建立期间用户可能已主动断开：放弃本次连接，避免覆盖用户的断开操作
+        let still_wanted = {
+            let guard = channels_arc.lock().await;
+            guard
+                .get(&channel)
+                .map(|c| c.auto_reconnect)
+                .unwrap_or(false)
+        };
+        if !still_wanted {
+            let _ = tokio::time::timeout(
+                tokio::time::Duration::from_secs(3),
+                peripheral.disconnect(),
+            )
+            .await;
+            return Err("用户已主动断开，取消本次连接".to_string());
+        }
+
         // 存入通道状态
-        {
-            let mut channels = self.channels.lock().await;
+        let epoch = {
+            let mut channels = channels_arc.lock().await;
             let inner = channels.get_mut(&channel).expect("channel exists");
+            inner.epoch = inner.epoch.wrapping_add(1);
+            let epoch = inner.epoch;
             inner.peripheral = Some(peripheral.clone());
+            inner.adapter = Some(adapter_arc.clone());
             inner.write_char = final_write_char.clone();
             inner.config_write_char = config_write_char.clone();
             inner.notify_char = Some(notify_c);
             inner.is_connected = true;
             inner.device_name = device_name.clone();
             inner.device_address = device_id.to_string();
+            inner.reconnect_device_id = device_id.to_string();
+            inner.auto_reconnect = true;
+            inner.reconnecting = false;
+            inner.reconnect_attempts = 0;
+            inner.reconnect_error = None;
             inner.latest = None;
             inner.max_n = 0.0;
             inner.latest_angle = None;
             inner.switch_state = None;
+            inner.last_angle_at = None;
+            inner.last_rx_at = None;
             inner.rx_buf.clear();
             let _ = app.emit(
                 "force-connection-changed",
@@ -486,7 +576,8 @@ impl ForceManager {
                     state: inner.public_state(),
                 },
             );
-        }
+            epoch
+        };
 
         log::info!("[Force:{}] 设备已连接: {} ({})", channel, device_name, device_id);
 
@@ -546,30 +637,55 @@ impl ForceManager {
 
         // 启动通知接收循环
         let peripheral_for_notify = peripheral.clone();
-        let channels_arc = self.channels.clone();
         let ch = channel.clone();
         let app_notify = app.clone();
+        let channels_notify = channels_arc.clone();
         tokio::spawn(async move {
-            Self::notification_loop(ch, peripheral_for_notify, channels_arc, app_notify).await;
+            Self::notification_loop(ch, epoch, peripheral_for_notify, channels_notify, app_notify)
+                .await;
+        });
+
+        // 启动探活循环：5s 检查链路 + 数据流是否停滞，异常自动重连
+        let peripheral_for_liveness = peripheral.clone();
+        let ch_live = channel.clone();
+        let app_live = app.clone();
+        let channels_live = channels_arc.clone();
+        tokio::spawn(async move {
+            Self::liveness_loop(
+                ch_live,
+                epoch,
+                peripheral_for_liveness,
+                channels_live,
+                app_live,
+            )
+            .await;
         });
 
         // STEER 通道：启动读角度轮询（Modbus RTU 问答式，10Hz）+ 波特率自动校准
         if channel == "STEER" {
             if let Some(wc) = final_write_char {
                 let peripheral_for_poll = peripheral.clone();
-                let channels_arc2 = self.channels.clone();
                 let ch2 = channel.clone();
                 let app2 = app.clone();
+                let channels_poll = channels_arc.clone();
                 tokio::spawn(async move {
-                    Self::steer_polling_loop(ch2, peripheral_for_poll, wc, channels_arc2, app2).await;
+                    Self::steer_polling_loop(
+                        ch2,
+                        epoch,
+                        peripheral_for_poll,
+                        wc,
+                        channels_poll,
+                        app2,
+                    )
+                    .await;
                 });
                 // 波特率校准：确保模块 UART 与传感器一致（先 115200，无应答再试 9600）
                 if let Some(cfg_c) = config_write_char {
-                    let channels_arc3 = self.channels.clone();
                     let ch3 = channel.clone();
                     let app3 = app.clone();
+                    let channels_baud = channels_arc.clone();
                     tokio::spawn(async move {
-                        Self::steer_baud_calibration(ch3, peripheral, cfg_c, channels_arc3, app3)
+                        Self::steer_baud_calibration(ch3, peripheral, cfg_c, channels_baud, app3)
                             .await;
                     });
                 }
@@ -666,6 +782,7 @@ impl ForceManager {
     /// 写失败连续超过 5 次自动停止（设备断开时由通知循环/断开逻辑收尾）。
     async fn steer_polling_loop(
         channel: String,
+        epoch: u64,
         peripheral: Peripheral,
         write_c: Characteristic,
         channels: Arc<Mutex<HashMap<String, ChannelInner>>>,
@@ -690,7 +807,10 @@ impl ForceManager {
             // 检查连接状态
             {
                 let guard = channels.lock().await;
-                let connected = guard.get(&channel).map(|c| c.is_connected).unwrap_or(false);
+                let connected = guard
+                    .get(&channel)
+                    .map(|c| c.is_connected && c.epoch == epoch)
+                    .unwrap_or(false);
                 if !connected {
                     break;
                 }
@@ -731,9 +851,11 @@ impl ForceManager {
                     "force-debug",
                     serde_json::json!({
                         "channel": channel,
-                        "message": "读角度命令连续写入失败，已停止轮询（请断开重连）",
+                        "message": "读角度命令连续写入失败，链路异常，准备自动重连",
                     }),
                 );
+                // 连续写失败视为链路断开：交给统一断线处理（按需自动重连）
+                Self::handle_connection_lost(&channel, epoch, &channels, &app).await;
                 break;
             }
             interval.tick().await;
@@ -744,6 +866,7 @@ impl ForceManager {
     /// 通知数据接收循环（节流 100ms）
     async fn notification_loop(
         channel: String,
+        epoch: u64,
         peripheral: Peripheral,
         channels: Arc<Mutex<HashMap<String, ChannelInner>>>,
         app: AppHandle,
@@ -761,10 +884,17 @@ impl ForceManager {
 
         while let Some(notification) = stream.next().await {
             {
-                let guard = channels.lock().await;
-                let connected = guard.get(&channel).map(|c| c.is_connected).unwrap_or(false);
-                if !connected {
+                let mut guard = channels.lock().await;
+                let current = guard
+                    .get(&channel)
+                    .map(|c| c.is_connected && c.epoch == epoch)
+                    .unwrap_or(false);
+                if !current {
                     break;
+                }
+                // 探活：记录最近一次收到通知的时刻
+                if let Some(inner) = guard.get_mut(&channel) {
+                    inner.last_rx_at = Some(Instant::now());
                 }
                 // 手动调试：原始数据监视（全量上报，无节流）
                 if guard.get(&channel).map(|c| c.debug_raw).unwrap_or(false) {
@@ -1010,21 +1140,303 @@ impl ForceManager {
 
         log::info!("[Force:{}] 通知接收循环已结束", channel);
 
-        // 标记断开
-        let mut guard = channels.lock().await;
-        if let Some(inner) = guard.get_mut(&channel) {
-            if inner.is_connected {
-                inner.is_connected = false;
-                inner.peripheral = None;
-                inner.latest = None;
-                let _ = app.emit(
-                    "force-connection-changed",
-                    ForceConnectionEvent {
-                        channel: channel.clone(),
-                        state: inner.public_state(),
-                    },
-                );
+        // 统一断线处理：标记断开并按需自动重连
+        Self::handle_connection_lost(&channel, epoch, &channels, &app).await;
+    }
+
+    /// 探活循环：每 5s 检查 BLE 链路与数据流；异常则统一走断线处理（按需自动重连）
+    async fn liveness_loop(
+        channel: String,
+        epoch: u64,
+        peripheral: Peripheral,
+        channels: Arc<Mutex<HashMap<String, ChannelInner>>>,
+        app: AppHandle,
+    ) {
+        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(
+            LIVENESS_INTERVAL_SECS,
+        ));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await; // 跳过首个立即 tick
+
+        loop {
+            interval.tick().await;
+
+            let (current, stale) = {
+                let guard = channels.lock().await;
+                match guard.get(&channel) {
+                    Some(inner) if inner.is_connected && inner.epoch == epoch => {
+                        // SWITCH 只在状态变化时上报，不能用「无数据」判定断线
+                        let stale = channel != "SWITCH"
+                            && inner
+                                .last_rx_at
+                                .map(|t| {
+                                    Instant::now().duration_since(t).as_secs()
+                                        >= DATA_STALE_SECS
+                                })
+                                .unwrap_or(false);
+                        (true, stale)
+                    }
+                    _ => (false, false),
+                }
+            };
+
+            if !current {
+                break;
             }
+
+            let link_ok = tokio::time::timeout(
+                tokio::time::Duration::from_secs(3),
+                peripheral.is_connected(),
+            )
+            .await
+            .map(|r| r.unwrap_or(false))
+            .unwrap_or(false);
+
+            if !link_ok || stale {
+                log::warn!(
+                    "[Force:{}] 探活失败（link_ok={}, stale={}），触发断线处理",
+                    channel,
+                    link_ok,
+                    stale
+                );
+                Self::handle_connection_lost(&channel, epoch, &channels, &app).await;
+                break;
+            }
+        }
+    }
+
+    /// 统一断线处理：标记断开 → 推送前端 → 按需拉起自动重连任务
+    async fn handle_connection_lost(
+        channel: &str,
+        epoch: u64,
+        channels: &Arc<Mutex<HashMap<String, ChannelInner>>>,
+        app: &AppHandle,
+    ) {
+        let (should_reconnect, device_id, old_peripheral, adapter) = {
+            let mut guard = channels.lock().await;
+            let inner = match guard.get_mut(channel) {
+                Some(i) => i,
+                None => return,
+            };
+            // 连接代次不匹配（已有新连接）或已标记断开：不重复处理
+            if inner.epoch != epoch || !inner.is_connected {
+                return;
+            }
+            inner.is_connected = false;
+            inner.write_char = None;
+            inner.notify_char = None;
+            inner.config_write_char = None;
+            inner.latest = None;
+            inner.latest_angle = None;
+            let old_peripheral = inner.peripheral.take();
+            let auto =
+                inner.auto_reconnect && !inner.reconnect_device_id.is_empty() && inner.adapter.is_some();
+            if auto {
+                inner.reconnecting = true;
+                inner.reconnect_error = None;
+                inner.reconnect_attempts = 0;
+            } else {
+                inner.reconnecting = false;
+                inner.reconnect_attempts = 0;
+                inner.reconnect_error = None;
+            }
+            let _ = app.emit(
+                "force-connection-changed",
+                ForceConnectionEvent {
+                    channel: channel.to_string(),
+                    state: inner.public_state(),
+                },
+            );
+            let start = auto && !inner.reconnect_task_running;
+            if start {
+                inner.reconnect_task_running = true;
+            }
+            (
+                start,
+                inner.reconnect_device_id.clone(),
+                old_peripheral,
+                inner.adapter.clone(),
+            )
+        };
+
+        // 旧链路 best-effort 断开，促使旧通知流结束
+        if let Some(p) = old_peripheral {
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(
+                    tokio::time::Duration::from_secs(3),
+                    p.disconnect(),
+                )
+                .await;
+            });
+        }
+
+        if should_reconnect {
+            if let Some(adapter) = adapter {
+                let channels = channels.clone();
+                let app = app.clone();
+                let channel = channel.to_string();
+                tokio::spawn(async move {
+                    Self::reconnect_loop(channel, device_id, adapter, channels, app).await;
+                });
+            }
+        }
+    }
+
+    /// 自动重连：最多 5 次（间隔 1/3/5/10/15s），失败后推送 force-reconnect-failed
+    async fn reconnect_loop(
+        channel: String,
+        mut device_id: String,
+        adapter: Arc<Mutex<Option<Adapter>>>,
+        channels: Arc<Mutex<HashMap<String, ChannelInner>>>,
+        app: AppHandle,
+    ) {
+        let mut last_error = String::new();
+        let mut attempts_done = 0u32;
+
+        for (idx, delay) in RECONNECT_DELAYS_SECS.iter().enumerate() {
+            // 用户已断开 / 手动重连已恢复 → 退出
+            let (desired, connected) = {
+                let guard = channels.lock().await;
+                match guard.get(&channel) {
+                    Some(inner) => (inner.auto_reconnect, inner.is_connected),
+                    None => (false, false),
+                }
+            };
+            if !desired || connected {
+                break;
+            }
+
+            tokio::time::sleep(tokio::time::Duration::from_secs(*delay)).await;
+
+            // 等待期间可能已被用户断开/手动连上；同时刷新目标设备（用户可能换了设备）
+            let (desired, connected, current_id) = {
+                let guard = channels.lock().await;
+                match guard.get(&channel) {
+                    Some(inner) => (
+                        inner.auto_reconnect,
+                        inner.is_connected,
+                        inner.reconnect_device_id.clone(),
+                    ),
+                    None => (false, false, String::new()),
+                }
+            };
+            if !desired || connected {
+                break;
+            }
+            if !current_id.is_empty() {
+                device_id = current_id;
+            }
+
+            let attempt = idx as u32 + 1;
+            attempts_done = attempt;
+            {
+                let mut guard = channels.lock().await;
+                if let Some(inner) = guard.get_mut(&channel) {
+                    inner.reconnecting = true;
+                    inner.reconnect_attempts = attempt;
+                    inner.reconnect_error = None;
+                    let _ = app.emit(
+                        "force-connection-changed",
+                        ForceConnectionEvent {
+                            channel: channel.clone(),
+                            state: inner.public_state(),
+                        },
+                    );
+                }
+            }
+            log::info!("[Force:{}] 自动重连第 {}/5 次...", channel, attempt);
+
+            match Self::connect_inner(
+                adapter.clone(),
+                channels.clone(),
+                &channel,
+                &device_id,
+                app.clone(),
+            )
+            .await
+            {
+                Ok(()) => {
+                    log::info!("[Force:{}] 自动重连成功", channel);
+                    last_error.clear();
+                    break;
+                }
+                Err(e) => {
+                    last_error = e;
+                    log::warn!(
+                        "[Force:{}] 自动重连第 {}/5 次失败: {}",
+                        channel,
+                        attempt,
+                        last_error
+                    );
+                    let mut guard = channels.lock().await;
+                    if let Some(inner) = guard.get_mut(&channel) {
+                        // 用户可能已在连接过程中主动断开：不要再把状态拉回重连中
+                        if inner.auto_reconnect {
+                            inner.reconnecting = true;
+                            inner.reconnect_attempts = attempt;
+                            inner.reconnect_error = Some(last_error.clone());
+                            let _ = app.emit(
+                                "force-connection-changed",
+                                ForceConnectionEvent {
+                                    channel: channel.clone(),
+                                    state: inner.public_state(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let (connected, reconnect_error, still_desired) = {
+            let mut guard = channels.lock().await;
+            match guard.get_mut(&channel) {
+                Some(inner) => {
+                    inner.reconnect_task_running = false;
+                    if !inner.is_connected {
+                        inner.reconnecting = false;
+                    }
+                    // 必须推送最终状态：否则前端会一直停在「重连中 N/5」
+                    let _ = app.emit(
+                        "force-connection-changed",
+                        ForceConnectionEvent {
+                            channel: channel.clone(),
+                            state: inner.public_state(),
+                        },
+                    );
+                    (
+                        inner.is_connected,
+                        inner.reconnect_error.clone(),
+                        inner.auto_reconnect,
+                    )
+                }
+                None => (false, None, false),
+            }
+        };
+
+        if !connected && still_desired && attempts_done >= RECONNECT_DELAYS_SECS.len() as u32 {
+            let error = reconnect_error.unwrap_or_else(|| {
+                if last_error.is_empty() {
+                    "设备不可达".to_string()
+                } else {
+                    last_error
+                }
+            });
+            let _ = app.emit(
+                "force-reconnect-failed",
+                serde_json::json!({
+                    "channel": channel,
+                    "attempts": attempts_done,
+                    "error": error,
+                }),
+            );
+            let _ = app.emit(
+                "force-debug",
+                serde_json::json!({
+                    "channel": channel,
+                    "message": format!("自动重连 {} 次失败，已停止：{}", attempts_done, error),
+                }),
+            );
         }
     }
 
@@ -1032,7 +1444,12 @@ impl ForceManager {
     ///
     /// btleplug 的 Peripheral 实例按地址缓存在 adapter 中，连接失败后若不
     /// 复位 CoreBluetooth 状态，后续对该地址的连接会持续失败。
-    async fn cleanup_failed_connect(&self, channel: &str, peripheral: &Peripheral, app: &AppHandle) {
+    async fn cleanup_failed_connect(
+        channels: &Arc<Mutex<HashMap<String, ChannelInner>>>,
+        channel: &str,
+        peripheral: &Peripheral,
+        app: &AppHandle,
+    ) {
         log::warn!("[Force:{}] 连接失败，清理通道状态", channel);
         // best-effort 断开（3s 超时防止再次挂起）
         let _ = tokio::time::timeout(
@@ -1041,8 +1458,8 @@ impl ForceManager {
         )
         .await;
         {
-            let mut channels = self.channels.lock().await;
-            if let Some(inner) = channels.get_mut(channel) {
+            let mut guard = channels.lock().await;
+            if let Some(inner) = guard.get_mut(channel) {
                 inner.peripheral = None;
                 inner.write_char = None;
                 inner.notify_char = None;
@@ -1059,37 +1476,49 @@ impl ForceManager {
         }
     }
 
-    /// 断开指定通道
+    /// 立即标记断开并做 best-effort 底层清理
     ///
-    /// 先立即标记断开（通知循环自动退出、UI 即时恢复），底层
-    /// unsubscribe/disconnect 全部带超时且 best-effort——CoreBluetooth
-    /// 对无响应设备执行这些操作同样可能挂起，绝不能阻塞命令返回。
-    pub async fn disconnect(&self, channel: &str, app: AppHandle) -> Result<(), String> {
-        let channel = Self::normalize_channel(channel)?;
-
+    /// `clear_desired = true`：用户主动断开，关闭自动重连并清除目标设备；
+    /// `clear_desired = false`：重连/重连前的复位，保留自动重连意图。
+    async fn reset_connection(
+        channels: &Arc<Mutex<HashMap<String, ChannelInner>>>,
+        channel: &str,
+        app: &AppHandle,
+        clear_desired: bool,
+    ) {
         // 1. 立即标记断开并取出 peripheral（通知循环检测到 is_connected=false 自动退出）
         let (peripheral, notify_c, device_name) = {
-            let mut channels = self.channels.lock().await;
-            let inner = channels.get_mut(&channel).expect("channel exists");
+            let mut guard = channels.lock().await;
+            let inner = guard.get_mut(channel).expect("channel exists");
             inner.is_connected = false;
             let p = inner.peripheral.take();
             inner.write_char = None;
             let nc = inner.notify_char.take();
+            inner.config_write_char = None;
             inner.latest = None;
+            inner.latest_angle = None;
+            if clear_desired {
+                inner.auto_reconnect = false;
+                inner.reconnecting = false;
+                inner.reconnect_attempts = 0;
+                inner.reconnect_error = None;
+                inner.reconnect_device_id.clear();
+                inner.reconnect_task_running = false;
+                inner.device_name.clear();
+                inner.device_address.clear();
+            }
             let name = inner.device_name.clone();
-            inner.device_name.clear();
-            inner.device_address.clear();
             (p, nc, name)
         };
 
         // 2. 推送状态（UI 即时恢复为未连接）
         {
-            let channels = self.channels.lock().await;
-            if let Some(inner) = channels.get(&channel) {
+            let guard = channels.lock().await;
+            if let Some(inner) = guard.get(channel) {
                 let _ = app.emit(
                     "force-connection-changed",
                     ForceConnectionEvent {
-                        channel: channel.clone(),
+                        channel: channel.to_string(),
                         state: inner.public_state(),
                     },
                 );
@@ -1115,6 +1544,12 @@ impl ForceManager {
         }
 
         log::info!("[Force:{}] 底层清理完成", channel);
+    }
+
+    /// 断开指定通道（用户主动操作：同时关闭自动重连）
+    pub async fn disconnect(&self, channel: &str, app: AppHandle) -> Result<(), String> {
+        let channel = Self::normalize_channel(channel)?;
+        Self::reset_connection(&self.channels, &channel, &app, true).await;
         Ok(())
     }
 

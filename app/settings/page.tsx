@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useDevice, useForce } from '@/lib/comm'
+import { useDevice, useForce, mappedDeviceLabel } from '@/lib/comm'
 import { fmtNum, type BoardSide, type ForceChannel, type ForceChannelState } from '@/lib/comm/types'
 import { useSettingsStore, channelForceN, forceCoefficient, type AdCalibration } from '@/lib/store'
 import IndustrialCard from '@/components/ui/IndustrialCard'
@@ -12,7 +12,7 @@ import { useT } from '@/lib/i18n'
 
 /** 按业务场景分组的蓝牙模块 */
 const BLUETOOTH_GROUPS: { title: string; desc: string; channels: ForceChannel[] }[] = [
-  { title: '转盘测试', desc: '倾角 + 转向力采集', channels: ['STEER', 'TORQUE'] },
+  { title: '转盘测试', desc: '倾向角 + 转向力采集', channels: ['STEER', 'TORQUE'] },
   { title: '踏板测试', desc: 'A / B 侧加载力采集', channels: ['A', 'B'] },
   { title: '辅助设备', desc: '继电器开关控制', channels: ['SWITCH'] },
 ]
@@ -20,7 +20,7 @@ const BLUETOOTH_GROUPS: { title: string; desc: string; channels: ForceChannel[] 
 const CHANNEL_SHORT: Record<ForceChannel, string> = {
   A: '模块 A · 踏板 A 加载力',
   B: '模块 B · 踏板 B 加载力',
-  STEER: '倾角模块 · 转盘 X/Y',
+  STEER: '倾向角 · 转盘 X/Y',
   TORQUE: '转向力 · 转盘力值',
   SWITCH: '二路开关 · 加载控制',
 }
@@ -131,7 +131,7 @@ function ModuleRow({
       <div className="min-w-0 w-[210px] flex-shrink-0">
         <div className="font-label-bold text-[14px] text-on-surface">{t(CHANNEL_SHORT[channel])}</div>
         <div className="font-label-sm text-outline truncate" title={st.deviceName}>
-          {st.isConnected ? st.deviceName : t('未连接')}
+          {st.isConnected ? t(mappedDeviceLabel(st.deviceName)) : t('未连接')}
         </div>
         {/* 原始诊断：AD / AD 增量 / 换算比例 / 设备原始重量 / 零点 */}
         {isForce && st.isConnected && (

@@ -107,6 +107,12 @@ export default function V6Shell({ children }: { children: React.ReactNode }) {
 
   const connectedBoards = (['A', 'B'] as BoardSide[]).filter((s) => boards[s].is_connected).length
   const connectedModules = Object.values(forceStates).filter((s) => s.isConnected).length
+  const reconnectingModules = Object.values(forceStates).filter(
+    (s) => s.reconnecting && !s.isConnected
+  ).length
+  const reconnectFailedModules = Object.values(forceStates).filter(
+    (s) => !s.isConnected && !s.reconnecting && !!s.reconnectError
+  ).length
 
   const handleConnect = async (side: BoardSide) => {
     setConnecting((p) => ({ ...p, [side]: true }))
@@ -172,6 +178,17 @@ export default function V6Shell({ children }: { children: React.ReactNode }) {
             <span className={`led ${connectedModules > 0 ? 'on' : ''}`} />
             <b className="text-[11.5px] text-[#142639]">BLE</b>
             <span>{connectedModules}/5</span>
+            {reconnectingModules > 0 && (
+              <span className="flex items-center gap-1 text-amber-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                {t('重连中')} {reconnectingModules}
+              </span>
+            )}
+            {reconnectFailedModules > 0 && (
+              <span className="font-bold text-red-600">
+                {t('重连失败')} {reconnectFailedModules}
+              </span>
+            )}
           </button>
         </div>
 

@@ -42,13 +42,15 @@ export interface MeasurePoint {
   ang_cor?: number | null
 }
 
-/** 趋势点 */
+/** 趋势点（单侧 5 通道：倾角 X/Y、推杆、垂直间距、实时力值） */
 export interface TrendPoint {
   t: number
   label: string
   tilt_y: number | null
   tilt_x: number | null
   pedal_mm: number | null
+  laser_mm: number | null
+  force_n: number | null
 }
 
 const MAX_TREND = 100
@@ -81,9 +83,12 @@ interface PedalStore {
   pushEvent: (ev: DebugEvent) => void
   clearEvents: () => void
 
-  trend: TrendPoint[]
-  pushTrend: (t: TelemetryData) => void
-  clearTrend: () => void
+  /** 双侧趋势：踏板 A / B 各自独立（同屏展示），一次 set 同时追加两侧 */
+  trends: Record<PedalSide, TrendPoint[]>
+  pushTrends: (
+    samples: Partial<Record<PedalSide, { telemetry: TelemetryData; forceN?: number | null }>>
+  ) => void
+  clearTrend: (side?: PedalSide) => void
 
   records: MeasurePoint[]
   addRecord: (p: Omit<MeasurePoint, 'index'>) => void
@@ -128,30 +133,37 @@ export const usePedalStore = create<PedalStore>((set) => ({
     }),
   clearEvents: () => set({ events: [] }),
 
-  trend: [],
-  pushTrend: (t) =>
+  trends: { A: [], B: [] },
+  pushTrends: (samples) =>
     set((s) => {
-      const isA = s.side !== 'B'
-      const tiltY = s.side === 'NONE' ? t.tilt_y : isA ? t.pedal_a_tilt_y : t.pedal_b_tilt_y
-      const tiltX = s.side === 'NONE' ? t.tilt_x : isA ? t.pedal_a_tilt_x : t.pedal_b_tilt_x
-      const pedal = isA ? t.pedal_a : t.pedal_b
       const now = new Date()
       const label = `${now.getMinutes().toString().padStart(2, '0')}:${now
         .getSeconds()
         .toString()
         .padStart(2, '0')}`
-      const point: TrendPoint = {
-        t: t.t,
-        label,
-        tilt_y: tiltY,
-        tilt_x: tiltX,
-        // 新固件 TELEMETRY.pedal_a/b 已按脉冲当量换算为 mm（协议 §14.1）
-        pedal_mm: pedal,
-      }
-      const trend = [...s.trend, point]
-      return { trend: trend.length > MAX_TREND ? trend.slice(-MAX_TREND) : trend }
+      const trends = { ...s.trends }
+      ;(['A', 'B'] as PedalSide[]).forEach((side) => {
+        const sample = samples[side]
+        if (!sample) return
+        const t = sample.telemetry
+        const isA = side === 'A'
+        const point: TrendPoint = {
+          t: t.t,
+          label,
+          tilt_y: isA ? t.pedal_a_tilt_y : t.pedal_b_tilt_y,
+          tilt_x: isA ? t.pedal_a_tilt_x : t.pedal_b_tilt_x,
+          // 新固件 TELEMETRY.pedal_a/b 已按脉冲当量换算为 mm（协议 §14.1）
+          pedal_mm: isA ? t.pedal_a : t.pedal_b,
+          laser_mm: isA ? t.laser_a : t.laser_b,
+          force_n: sample.forceN ?? null,
+        }
+        const trend = [...trends[side], point]
+        trends[side] = trend.length > MAX_TREND ? trend.slice(-MAX_TREND) : trend
+      })
+      return { trends }
     }),
-  clearTrend: () => set({ trend: [] }),
+  clearTrend: (side) =>
+    set((s) => (side ? { trends: { ...s.trends, [side]: [] } } : { trends: { A: [], B: [] } })),
 
   records: [],
   addRecord: (p) =>

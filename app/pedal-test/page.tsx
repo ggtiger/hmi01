@@ -1,16 +1,22 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts'
-import { useDevice, useForce } from '@/lib/comm'
-import { usePedalStore, useSettingsStore, forceCoefficient } from '@/lib/store'
+import { useDevice, useForce, mappedDeviceLabel } from '@/lib/comm'
+import {
+  usePedalStore, useSettingsStore, forceCoefficient,
+  type MeasurePoint, type PedalSide, type SideParams, type TrendPoint,
+} from '@/lib/store'
 import EventTimeline from '@/components/ui/EventTimeline'
 import ForceModal from '@/components/ui/ForceModal'
 import { useT } from '@/lib/i18n'
 import { fmtNum } from '@/lib/comm/types'
 import { saveTestRecord } from '@/lib/db/test-records'
+
+type Side = PedalSide
+const SIDES: Side[] = ['A', 'B']
 
 interface FieldSnapshot {
   startH: number | null
@@ -23,82 +29,521 @@ const PHASE_TEXT: Record<string, string> = {
   idle: '待机', leveling: '调平中', pushing: '推出中', stable: '已稳定',
 }
 
-/** 踏板测试（V6 原型）：顶部工具栏 + 左侧测量/电机 + 右侧图表/记录 + 底部 Info/动作 */
+const PHASE_STYLE: Record<string, string> = {
+  idle: 'text-slate-500 bg-slate-100/80',
+  leveling: 'text-amber-700 bg-amber-50',
+  pushing: 'text-[#0891b2] bg-[#0891b2]/10',
+  stable: 'text-emerald-700 bg-emerald-50',
+}
+
+/** 单侧视图模型：双侧面板共用 */
+interface SideView {
+  side: Side
+  connected: boolean
+  fault: boolean
+  phase: string
+  params: SideParams
+  forceConnected: boolean
+  forceDeviceName: string
+  forceLive: number | null
+  forceMax: number | null
+  tiltX: number | null
+  tiltY: number | null
+  laser: number | null
+  pedal: number | null
+  angCor: number | null
+  startH: number | null
+  endH: number | null
+  heightDiff: number | null
+  avgForce: number | null
+  trend: TrendPoint[]
+}
+
+const rowBtn =
+  'h-[22px] min-w-[40px] px-1.5 rounded-md border border-[rgba(15,80,120,.18)] bg-[#eef5fa] text-[10px] font-bold text-slate-600 shadow-sm hover:bg-white hover:text-[#0891b2] disabled:opacity-40 disabled:cursor-not-allowed'
+const rowBtnClear =
+  'h-[22px] min-w-[40px] px-1.5 rounded-md border border-[rgba(15,80,120,.14)] bg-white/85 text-[10px] font-bold text-slate-500 hover:border-red-200 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed'
+
+function SideBadge({ side }: { side: Side }) {
+  return (
+    <span
+      className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md px-1 text-[10px] font-black text-white ${
+        side === 'A'
+          ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)]'
+          : 'bg-[linear-gradient(135deg,#7c3aed,#a855f7)]'
+      }`}
+    >
+      {side}
+    </span>
+  )
+}
+
+/** 迷你趋势：5 通道各自归一化后画折线（无坐标轴，点「放大」看完整图） */
+function Sparkline({ trend }: { trend: TrendPoint[] }) {
+  const W = 380
+  const H = 120
+  const channels: { key: keyof TrendPoint; color: string; width: number }[] = [
+    { key: 'tilt_x', color: '#0891b2', width: 2 },
+    { key: 'tilt_y', color: '#7c3aed', width: 1.8 },
+    { key: 'pedal_mm', color: '#d97706', width: 1.8 },
+    { key: 'laser_mm', color: '#2563eb', width: 1.8 },
+    { key: 'force_n', color: '#059669', width: 1.8 },
+  ]
+
+  const points = (key: keyof TrendPoint) => {
+    const vals = trend.map((p) => {
+      const v = p[key]
+      return typeof v === 'number' && Number.isFinite(v) ? v : null
+    })
+    const valid = vals.filter((v): v is number => v !== null)
+    if (valid.length < 2) return ''
+    const min = Math.min(...valid)
+    const max = Math.max(...valid)
+    const span = max - min || 1
+    const step = vals.length > 1 ? W / (vals.length - 1) : W
+    return vals
+      .map((v, i) =>
+        v === null ? null : `${(i * step).toFixed(1)},${(H - 8 - ((v - min) / span) * (H - 16)).toFixed(1)}`
+      )
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-full w-full">
+      {[24, 48, 72, 96].map((y) => (
+        <line
+          key={y}
+          x1="0"
+          y1={y}
+          x2={W}
+          y2={y}
+          stroke="#dbe6ef"
+          strokeWidth="1"
+          strokeDasharray="3 3"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {channels.map((c) => {
+        const pts = points(c.key)
+        return pts ? (
+          <polyline
+            key={String(c.key)}
+            points={pts}
+            fill="none"
+            stroke={c.color}
+            strokeWidth={c.width}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : null
+      })}
+    </svg>
+  )
+}
+
+function DataPanel({
+  v, selected, t, onRecord, onClearField, onZero, onClearForce,
+}: {
+  v: SideView
+  selected: boolean
+  t: (s: string) => string
+  onRecord: (field: 'startH' | 'endH' | 'heightDiff' | 'force') => void
+  onClearField: (field: 'startH' | 'endH' | 'heightDiff') => void
+  onZero: () => void
+  onClearForce: () => void
+}) {
+  const canRecordBase = v.connected && selected
+  const canRecordForce = v.forceConnected && selected
+  return (
+    <section className="glass-panel flex min-h-0 flex-col overflow-hidden">
+      <div className="glass-panel-header !py-2">
+        <SideBadge side={v.side} />
+        <span>{t('踏板')} {v.side} · {t('实时记录')}</span>
+        <span className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
+          <span className={`led ${v.forceConnected ? 'on' : ''}`} />
+          <span className="font-label-sm text-[9.5px] text-slate-500">
+            {v.forceConnected ? t(mappedDeviceLabel(v.forceDeviceName)) : t('力值模块未连接')}
+          </span>
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-0.5 overflow-hidden p-1.5">
+        <div className="grid grid-cols-2 gap-1">
+          <div className="glass-row !min-h-[22px] !px-2 !py-0">
+            <span className="k">{t('倾角 X')} <em>°</em></span>
+            <span className="v !text-[12.5px]">{fmtNum(v.tiltX, 3)}</span>
+          </div>
+          <div className="glass-row !min-h-[22px] !px-2 !py-0">
+            <span className="k">{t('倾角 Y')} <em>°</em></span>
+            <span className={`v !text-[12.5px] ${v.side === 'B' ? 'violet' : ''}`}>{fmtNum(v.tiltY, 3)}</span>
+          </div>
+        </div>
+
+        <div className="glass-row !min-h-[22px] !px-2 !py-0">
+          <span className="k">{t('垂直测距')} <em>mm</em></span>
+          <span className="v !text-[12.5px]">{fmtNum(v.laser, 2)}</span>
+          <button onClick={onZero} disabled={!v.connected} className={rowBtn}>{t('清零')}</button>
+        </div>
+        <div className="glass-row !min-h-[22px] !px-2 !py-0">
+          <span className="k">{t('起始高度')} <em>mm</em></span>
+          <span className="v !text-[12.5px]">{fmtNum(v.startH, 2)}</span>
+          <button onClick={() => onRecord('startH')} disabled={!canRecordBase} className={rowBtn}>{t('记录')}</button>
+          <button onClick={() => onClearField('startH')} disabled={!v.connected} className={rowBtnClear}>{t('清除')}</button>
+        </div>
+        <div className="glass-row !min-h-[22px] !px-2 !py-0">
+          <span className="k">{t('终末高度')} <em>mm</em></span>
+          <span className="v !text-[12.5px]">{fmtNum(v.endH, 2)}</span>
+          <button onClick={() => onRecord('endH')} disabled={!canRecordBase} className={rowBtn}>{t('记录')}</button>
+          <button onClick={() => onClearField('endH')} disabled={!v.connected} className={rowBtnClear}>{t('清除')}</button>
+        </div>
+        <div className="glass-row !min-h-[22px] !px-2 !py-0">
+          <span className="k">{t('高度差')} <em>mm</em></span>
+          <span className="v cyan !text-[12.5px]">{fmtNum(v.heightDiff, 2)}</span>
+          <button onClick={() => onRecord('heightDiff')} disabled={!canRecordBase} className={rowBtn}>{t('记录')}</button>
+          <button
+            onClick={() => onClearField('heightDiff')}
+            disabled={!v.connected}
+            className={rowBtnClear}
+          >
+            {t('清除')}
+          </button>
+        </div>
+        <div className="glass-row !min-h-[22px] !px-2 !py-0">
+          <span className="k">{t('实时力值')} <em>N</em></span>
+          <span className="v cyan !text-[12.5px]">{fmtNum(v.forceLive, 2)}</span>
+          <button onClick={() => onRecord('force')} disabled={!canRecordForce} className={rowBtn}>{t('记录')}</button>
+          <button onClick={onClearForce} disabled={!v.forceConnected} className={rowBtnClear}>{t('清除')}</button>
+        </div>
+        <div className="flex gap-1">
+          <div className="glass-row !min-h-[22px] flex-1 !px-2 !py-0">
+            <span className="k">{t('最大力值')} <em>N</em></span>
+            <span className="v !text-[12.5px]">{fmtNum(v.forceMax, 2)}</span>
+          </div>
+          <div className="glass-row !min-h-[22px] flex-1 !px-2 !py-0">
+            <span className="k">{t('均匀力值')} <em>N</em></span>
+            <span className="v !text-[12.5px]">{fmtNum(v.avgForce, 2)}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function ControlPanel({
+  v, busy, t, onParam, onMotorMove, onLevel, onSetPushDist, onPushStart, onPushStop, onPushHome,
+}: {
+  v: SideView
+  busy: boolean
+  t: (s: string) => string
+  onParam: (key: keyof SideParams, value: string) => void
+  onMotorMove: () => void
+  onLevel: () => void
+  onSetPushDist: () => void
+  onPushStart: () => void
+  onPushStop: () => void
+  onPushHome: () => void
+}) {
+  const disabled = !v.connected || busy
+  return (
+    <section className="glass-panel flex min-h-0 flex-col overflow-hidden">
+      <div className="glass-panel-header !py-2">
+        <SideBadge side={v.side} />
+        <span>{t('踏板')} {v.side} · {t('控制')}</span>
+        <span className={`ml-auto rounded-full px-2 py-0.5 text-[9px] font-bold normal-case tracking-normal ${PHASE_STYLE[v.phase] ?? PHASE_STYLE.idle}`}>
+          {t(PHASE_TEXT[v.phase] ?? '待机')}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 [justify-content:safe_center]">
+        <div className="flex flex-col gap-1.5">
+          <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
+            <span className="material-symbols-outlined text-[14px] text-[#0891b2]">tune</span>
+            {t('调平电机')}
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className="relative shrink-0">
+              <input
+                value={v.params.setAngle}
+                onChange={(e) => onParam('setAngle', e.target.value)}
+                className="pedal-ctrl-input !h-7 w-[78px] !pr-6 text-center"
+                inputMode="decimal"
+                title={t('目标角度') + ' °'}
+              />
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">°</span>
+            </div>
+            <button onClick={onMotorMove} disabled={disabled} className="pedal-ctrl-btn !h-7 !px-2 !text-[10.5px]">
+              {t('启动')}
+            </button>
+            <button onClick={onLevel} disabled={disabled} className="pedal-ctrl-btn !h-7 !px-2 !text-[10.5px]">
+              {t('调平补偿')}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
+            <span className="material-symbols-outlined text-[14px] text-[#0891b2]">south</span>
+            {t('加载电机')}
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className="relative shrink-0">
+              <input
+                value={v.params.pushDist}
+                onChange={(e) => onParam('pushDist', e.target.value)}
+                disabled={!v.connected}
+                className="pedal-ctrl-input !h-7 w-[76px] !pr-7 text-center"
+                inputMode="decimal"
+                placeholder="mm"
+                title={`${t('推出距离')} 0–500 mm`}
+              />
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">mm</span>
+            </div>
+            <button onClick={onSetPushDist} disabled={disabled} className="pedal-ctrl-btn !h-7 !px-1.5 !text-[10.5px]" title={`${t('推出距离')} 0–500 mm`}>
+              {t('设置推出距离')}
+            </button>
+            <button onClick={onPushStart} disabled={disabled} className="glass-btn primary !h-7 !px-2 !text-[10.5px]">
+              {t('启动加载')}
+            </button>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <button onClick={onPushStop} disabled={disabled} className="pedal-ctrl-btn !h-7 !border-amber-200 !bg-amber-50 !px-1.5 !text-[10.5px] !text-amber-700">
+              {t('停止推出')}
+            </button>
+            <button onClick={onPushHome} disabled={disabled} className="pedal-ctrl-btn !h-7 !px-1.5 !text-[10.5px]">
+              {t('推杆回零')}
+            </button>
+            <span className="ml-auto flex items-center gap-1 text-[9.5px] text-slate-400">
+              {t('推杆')}
+              <b className="font-mono text-[11px] text-[#0f2233]">{fmtNum(v.pedal, 0)}</b>
+              mm
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-1.5 rounded-lg bg-white/50 px-2 py-1.5 text-[9.5px] leading-relaxed text-slate-500">
+          <span className="material-symbols-outlined text-[13px] text-[#0891b2]">info</span>
+          <span>{t('命令仅发往')} {v.side} {t('侧目标板；急停后需先完成故障复位。')}</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function TrendPanel({ v, t, onZoom }: { v: SideView; t: (s: string) => string; onZoom: () => void }) {
+  return (
+    <section className="glass-panel flex min-h-0 flex-col overflow-hidden">
+      <div className="glass-panel-header !py-2">
+        <SideBadge side={v.side} />
+        <span>{t('踏板')} {v.side} · {t('状态图')}</span>
+        <span className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
+          <span className={`led ${v.connected ? 'on' : ''}`} />
+          <span className="text-[9.5px] text-slate-500">{v.connected ? t('运行正常') : t('未连接')}</span>
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-2.5">
+        <div className="flex items-center gap-2 text-[10.5px] font-bold text-slate-500">
+          {t('实时趋势')}
+          <span className="text-[9px] font-normal text-slate-400">{t('近 30s · 5 通道')}</span>
+          <button onClick={onZoom} className="glass-btn ml-auto !h-6 !px-2 !text-[10px]">
+            {t('放大')}
+          </button>
+        </div>
+        <div className="relative min-h-0 flex-1 rounded-lg bg-white/35 p-0.5">
+          <Sparkline trend={v.trend} />
+          {v.trend.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400">
+              {t('等待遥测数据')}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[9px] text-slate-500">
+          {([
+            ['#0891b2', '倾角 X'],
+            ['#7c3aed', '倾角 Y'],
+            ['#d97706', '推杆'],
+            ['#2563eb', '垂直间距'],
+            ['#059669', '实时力值'],
+          ] as const).map(([color, label]) => (
+            <span key={label} className="flex items-center gap-1">
+              <i className="inline-block h-[3px] w-3 rounded-full" style={{ background: color }} />
+              {t(label)}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** 完整趋势 / 事件图（放大后） */
+function TrendModal({
+  side, trend, events, t, onClose,
+}: {
+  side: Side | null
+  trend: TrendPoint[]
+  events: ReturnType<typeof usePedalStore.getState>['events']
+  t: (s: string) => string
+  onClose: () => void
+}) {
+  const [tab, setTab] = useState<'trend' | 'events'>('trend')
+  if (!side) return null
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center" onClick={onClose}>
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
+      <div
+        className="relative mx-4 flex h-[86vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+          <SideBadge side={side} />
+          <h2 className="flex items-center gap-2 text-base font-semibold text-primary">
+            {t('踏板')} {side} · {tab === 'trend' ? t('完整趋势') : t('事件记录')}
+          </h2>
+          <div className="ml-auto flex items-center gap-1.5">
+            <button onClick={() => setTab('trend')} className={`glass-btn !h-7 !px-2.5 !text-[11px] ${tab === 'trend' ? 'primary' : ''}`}>
+              {t('趋势')}
+            </button>
+            <button onClick={() => setTab('events')} className={`glass-btn !h-7 !px-2.5 !text-[11px] ${tab === 'events' ? 'primary' : ''}`}>
+              {t('事件')}
+              {events.length > 0 && <span className="ml-1 rounded-full bg-[#e11d48] px-1.5 text-[10px] text-white">{events.length}</span>}
+            </button>
+            <button onClick={onClose} className="material-symbols-outlined ml-1 text-slate-400 hover:text-slate-600">close</button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 p-3">
+          {tab === 'trend' ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={trend} margin={{ top: 8, right: 46, left: 4, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#c9d8e6" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={28} />
+                <YAxis yAxisId="tilt" tick={{ fontSize: 11 }} unit="°" domain={[-2, 2]} />
+                <YAxis yAxisId="mm" orientation="right" tick={{ fontSize: 11 }} unit="mm" />
+                <YAxis yAxisId="force" orientation="right" tick={{ fontSize: 11 }} unit="N" />
+                <Tooltip
+                  contentStyle={{ fontSize: 12 }}
+                  formatter={(v, name) => (v === null || v === undefined ? ['--', String(name)] : [v, String(name)]) as [string, string]}
+                />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line yAxisId="tilt" type="monotone" dataKey="tilt_x" name={t('倾角 X')} stroke="#0891b2" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
+                <Line yAxisId="tilt" type="monotone" dataKey="tilt_y" name={t('倾角 Y')} stroke="#7c3aed" strokeWidth={1.8} dot={false} isAnimationActive={false} connectNulls={false} />
+                <Line yAxisId="mm" type="monotone" dataKey="pedal_mm" name={t('推杆')} stroke="#d97706" strokeWidth={1.8} dot={false} isAnimationActive={false} connectNulls={false} />
+                <Line yAxisId="mm" type="monotone" dataKey="laser_mm" name={t('垂直间距')} stroke="#2563eb" strokeWidth={1.8} dot={false} isAnimationActive={false} connectNulls={false} />
+                <Line yAxisId="force" type="monotone" dataKey="force_n" name={t('实时力值')} stroke="#059669" strokeWidth={1.8} dot={false} isAnimationActive={false} connectNulls={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          ) : (
+            <EventTimeline events={events} />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 记录行附带的遥测快照摘要 */
+function recordSource(r: MeasurePoint): string {
+  if (r.key === '高度差') return `角度补偿 ${fmtNum(r.ang_cor, 2)}°`
+  if (r.key === '起始高度' || r.key === '终末高度') {
+    return `X ${fmtNum(r.tilt_x, 3)} · Y ${fmtNum(r.tilt_y, 3)}`
+  }
+  return `推杆 ${fmtNum(r.pedal_pos, 0)} mm`
+}
+
+/** 踏板测试（三行三列）：A/B 双行各三列 + 第三行记录/测试操作 */
 export default function PedalTestPage() {
   const t9n = useT()
   const { boards, actions, lastEvent, error } = useDevice()
   const { states: forceStates } = useForce()
   const {
-    side, setSide, sides, setPhase, setParam,
-    events, pushEvent, clearEvents,
-    trend, pushTrend, clearTrend,
+    sides, setPhase, setParam,
+    events, pushEvent,
+    trends, pushTrends, clearTrend,
     records, addRecord, removeRecord, clearRecords,
   } = usePedalStore()
+  const forceCoefficients = useSettingsStore((s) => s.forceCoefficients)
 
-  const lastTrendPush = useRef(0)
-  const lastProcessedEvent = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [chartTab, setChartTab] = useState<'trend' | 'events'>('trend')
+  const [selected, setSelected] = useState<Record<Side, boolean>>({ A: true, B: true })
   const [forceModalOpen, setForceModalOpen] = useState(false)
-  const [avgForce, setAvgForce] = useState<number | null>(null)
+  const [trendSide, setTrendSide] = useState<Side | null>(null)
+  const [avgForce, setAvgForce] = useState<Record<Side, number | null>>({ A: null, B: null })
   const [guard, setGuard] = useState<string | null>(null)
-  const [snapshots, setSnapshots] = useState<Record<'A' | 'B', FieldSnapshot>>({
+  const [snapshots, setSnapshots] = useState<Record<Side, FieldSnapshot>>({
     A: emptySnapshot(),
     B: emptySnapshot(),
   })
-  const forceHistory = useRef<number[]>([])
-  const savedCountRef = useRef(0)
+  const [recordFilter, setRecordFilter] = useState<'ALL' | Side>('ALL')
+  const forceHistory = useRef<Record<Side, number[]>>({ A: [], B: [] })
+  const lastTrendPush = useRef(0)
+  const lastProcessedEvent = useRef<string | null>(null)
+  const savedCountRef = useRef<Record<Side, number>>({ A: 0, B: 0 })
 
-  const workSide: 'A' | 'B' = side === 'B' ? 'B' : 'A'
-  const work = sides[workSide]
-  const snap = snapshots[workSide]
-  const board = boards[workSide]
-  const t = board.telemetry
-  const connected = board.is_connected
-
-  const forceCh = forceStates[workSide]
-  const forceCoef = forceCoefficient(
-    useSettingsStore((s) => s.forceCoefficients),
-    workSide
-  )
-  const forceRawN = forceCh.isConnected ? forceCh.latest?.weightN ?? null : null
-  const forceLive = forceRawN === null ? null : forceRawN * forceCoef
-  const forceMax = forceCh.isConnected ? forceCh.maxN * forceCoef : null
-
-  const isA = workSide === 'A'
-  const tiltX = isA ? t.pedal_a_tilt_x : t.pedal_b_tilt_x
-  const tiltY = isA ? t.pedal_a_tilt_y : t.pedal_b_tilt_y
-  const laser = isA ? t.laser_a : t.laser_b
-  const heightDiff = snap.startH !== null && snap.endH !== null ? snap.endH - snap.startH : null
-  const fault = board.telemetry.state === 'FAULT'
-  const ready = connected && forceCh.isConnected
-
-  /** 记录点附带的遥测快照，供「数据记录」明细表展示 */
-  const telemetrySnapshot = () => ({
-    tilt_x: tiltX,
-    tilt_y: tiltY,
-    laser,
-    pedal_pos: isA ? t.pedal_a : t.pedal_b,
-    ang_cor: isA ? t.ang_cor_a : t.ang_cor_b,
-  })
-
-  useEffect(() => {
-    if (forceLive === null) return
-    const arr = forceHistory.current
-    arr.push(forceLive)
-    if (arr.length > 30) arr.shift()
-    if (arr.length === 1 || arr.length % 5 === 0) {
-      setAvgForce(arr.reduce((a, b) => a + b, 0) / arr.length)
+  const makeView = (s: Side): SideView => {
+    const board = boards[s]
+    const tele = board.telemetry
+    const ch = forceStates[s]
+    const coef = forceCoefficient(forceCoefficients, s)
+    const rawN = ch.isConnected ? ch.latest?.weightN ?? null : null
+    const isA = s === 'A'
+    const startH = snapshots[s].startH
+    const endH = snapshots[s].endH
+    return {
+      side: s,
+      connected: board.is_connected,
+      fault: tele.state === 'FAULT',
+      phase: sides[s].phase,
+      params: sides[s].params,
+      forceConnected: ch.isConnected,
+      forceDeviceName: ch.deviceName,
+      forceLive: rawN === null ? null : rawN * coef,
+      forceMax: ch.isConnected ? ch.maxN * coef : null,
+      tiltX: isA ? tele.pedal_a_tilt_x : tele.pedal_b_tilt_x,
+      tiltY: isA ? tele.pedal_a_tilt_y : tele.pedal_b_tilt_y,
+      laser: isA ? tele.laser_a : tele.laser_b,
+      pedal: isA ? tele.pedal_a : tele.pedal_b,
+      angCor: isA ? tele.ang_cor_a : tele.ang_cor_b,
+      startH,
+      endH,
+      heightDiff: startH !== null && endH !== null ? endH - startH : null,
+      avgForce: avgForce[s],
+      trend: trends[s],
     }
-  }, [forceLive])
+  }
 
+  const view: Record<Side, SideView> = { A: makeView('A'), B: makeView('B') }
+  const forceLiveA = view.A.forceLive
+  const forceLiveB = view.B.forceLive
+
+  /* 单侧均匀力值：近 30 个采样点的滑动均值 */
   useEffect(() => {
-    if (t.t <= 0) return
+    (SIDES as Side[]).forEach((s) => {
+      const v = s === 'A' ? forceLiveA : forceLiveB
+      if (v === null) return
+      const arr = forceHistory.current[s]
+      arr.push(v)
+      if (arr.length > 30) arr.shift()
+      if (arr.length === 1 || arr.length % 5 === 0) {
+        const avg = arr.reduce((a, b) => a + b, 0) / arr.length
+        setAvgForce((prev) => (prev[s] === avg ? prev : { ...prev, [s]: avg }))
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forceLiveA, forceLiveB])
+
+  /* 双侧趋势采样：200ms 节流，各写入各侧 */
+  useEffect(() => {
+    const ta = boards.A.telemetry
+    const tb = boards.B.telemetry
+    if ((ta.t ?? 0) <= 0 && (tb.t ?? 0) <= 0) return
     const now = Date.now()
     if (now - lastTrendPush.current < 200) return
     lastTrendPush.current = now
-    pushTrend(t)
-  }, [t, pushTrend])
+    const samples: Parameters<typeof pushTrends>[0] = {}
+    if ((ta.t ?? 0) > 0) samples.A = { telemetry: ta, forceN: forceLiveA }
+    if ((tb.t ?? 0) > 0) samples.B = { telemetry: tb, forceN: forceLiveB }
+    if (samples.A || samples.B) pushTrends(samples)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boards.A.telemetry, boards.B.telemetry, forceLiveA, forceLiveB, pushTrends])
 
   useEffect(() => {
     if (!lastEvent) return
@@ -124,140 +569,168 @@ export default function PedalTestPage() {
     }
   }
 
-  const handleSideChange = (s: 'A' | 'B') =>
-    run(async () => {
-      await actions.pedalSelect(s)
-      setSide(s)
-      forceHistory.current = []
-      setAvgForce(null)
-      setGuard(null)
-    })
-
-  const setField = (s: 'A' | 'B', key: keyof FieldSnapshot, value: number | null) =>
+  const setField = (s: Side, key: keyof FieldSnapshot, value: number | null) =>
     setSnapshots((prev) => ({ ...prev, [s]: { ...prev[s], [key]: value } }))
 
-  const recordField = (field: 'startH' | 'endH' | 'heightDiff' | 'force') => {
+  const telemetrySnapshot = (s: Side) => {
+    const v = view[s]
+    return { tilt_x: v.tiltX, tilt_y: v.tiltY, laser: v.laser, pedal_pos: v.pedal, ang_cor: v.angCor }
+  }
+
+  const recordField = (side: Side, field: 'startH' | 'endH' | 'heightDiff' | 'force') => {
     const ts = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    const v = view[side]
     switch (field) {
       case 'startH':
-        setField(workSide, 'startH', laser)
-        addRecord({ timestamp: ts, side: workSide, key: '起始高度', value: laser, unit: 'mm', ...telemetrySnapshot() })
+        setField(side, 'startH', v.laser)
+        addRecord({ timestamp: ts, side, key: '起始高度', value: v.laser, unit: 'mm', ...telemetrySnapshot(side) })
         break
       case 'endH':
-        setField(workSide, 'endH', laser)
-        addRecord({ timestamp: ts, side: workSide, key: '终末高度', value: laser, unit: 'mm', ...telemetrySnapshot() })
+        setField(side, 'endH', v.laser)
+        addRecord({ timestamp: ts, side, key: '终末高度', value: v.laser, unit: 'mm', ...telemetrySnapshot(side) })
         break
       case 'heightDiff':
-        addRecord({ timestamp: ts, side: workSide, key: '高度差', value: heightDiff, unit: 'mm', ...telemetrySnapshot() })
+        addRecord({ timestamp: ts, side, key: '高度差', value: v.heightDiff, unit: 'mm', ...telemetrySnapshot(side) })
         break
       case 'force':
-        addRecord({ timestamp: ts, side: workSide, key: '实时力值', value: forceLive, unit: 'N', ...telemetrySnapshot() })
+        addRecord({ timestamp: ts, side, key: '实时力值', value: v.forceLive, unit: 'N', ...telemetrySnapshot(side) })
         break
     }
   }
 
-  /** 设置推出距离（参考调试台：显式按钮下发 PEDAL SET PUSH_DIST，范围 0–500mm） */
-  const applyPushDist = () => {
-    const v = Number(work.params.pushDist)
+  const clearField = (side: Side, field: 'startH' | 'endH' | 'heightDiff') => {
+    if (field === 'heightDiff') {
+      setField(side, 'startH', null)
+      setField(side, 'endH', null)
+    } else {
+      setField(side, field, null)
+    }
+  }
+
+  const clearForce = (side: Side) => {
+    forceHistory.current[side] = []
+    setAvgForce((prev) => ({ ...prev, [side]: null }))
+  }
+
+  /** 设置推出距离（显式按钮下发 PEDAL SET PUSH_DIST，范围 0–500mm） */
+  const applyPushDist = (side: Side) => {
+    const v = Number(sides[side].params.pushDist)
     if (!Number.isFinite(v) || v < 0 || v > 500) return
-    run(() => actions.pedalSet(workSide, 'PUSH_DIST', String(v)))
+    run(() => actions.pedalSet(side, 'PUSH_DIST', String(v)))
   }
 
   /** 测试结束后把本次新增记录写入本地 SQLite，供「数据记录」页长期查看 */
-  const persistSession = async () => {
-    if (savedCountRef.current > records.length) savedCountRef.current = 0
-    const pending = records.slice(savedCountRef.current)
-    if (pending.length === 0) return
+  const persistSession = async (side: Side) => {
+    const all = usePedalStore.getState().records
+    const sideRecords = all.filter((r) => r.side === side)
+    if (savedCountRef.current[side] > sideRecords.length) savedCountRef.current[side] = 0
+    const pending = sideRecords.slice(savedCountRef.current[side])
+    if (pending.length === 0) {
+      savedCountRef.current[side] = sideRecords.length
+      return
+    }
     const id = await saveTestRecord({
       timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
-      side: workSide,
+      side,
       summary: '踏板加载测试',
       measureData: pending,
     }).catch(() => null)
-    if (id !== null) savedCountRef.current = records.length
+    if (id !== null) savedCountRef.current[side] = sideRecords.length
   }
 
-  const toggleTest = () =>
-    run(async () => {
-      if (work.phase === 'idle') {
-        if (!connected) {
-          setGuard('目标板未连接，请先在顶部「连接」中完成 A/B 板连接。')
-          return
-        }
-        if (!forceCh.isConnected) {
-          setGuard(`${workSide} 侧力值蓝牙模块未连接，请先在「蓝牙模块联结」中连接。`)
-          return
-        }
-        setGuard(null)
-        await actions.pedalSelect(workSide)
-        await actions.pedalStart(workSide)
-        setPhase(workSide, 'leveling')
-        forceHistory.current = []
-        setAvgForce(null)
-      } else {
-        await actions.pedalStop(workSide)
-        setPhase(workSide, 'idle')
-        await persistSession()
+  const selectedSides = SIDES.filter((s) => selected[s])
+  const runningSelected = selectedSides.filter((s) => view[s].phase !== 'idle')
+  const selectedFault = selectedSides.some((s) => view[s].fault)
+  const faultSides = SIDES.filter((s) => view[s].fault)
+  const onlineCount = SIDES.filter((s) => view[s].connected).length
+  const onlineText = onlineCount === 2 ? '双板在线' : onlineCount === 1 ? '单板在线' : '双板离线'
+
+  const toggleSelected = (s: Side) => setSelected((prev) => ({ ...prev, [s]: !prev[s] }))
+
+  const toggleTest = () => run(async () => {
+    if (selectedSides.length === 0) return
+    if (runningSelected.length === 0) {
+      const issues: string[] = []
+      for (const s of selectedSides) {
+        if (!view[s].connected) issues.push(`${s} 板未连接`)
+        if (!view[s].forceConnected) issues.push(`${s} 侧力值蓝牙未连接`)
       }
-    })
-
-  const exportCsv = () => {
-    const lines = [
-      ['#', '时间', '侧', '记录项', '值', '单位'].map(t9n).join(','),
-      ...records.map((r) =>
-        [r.index, r.timestamp, r.side, t9n(r.key), r.value === null ? '--' : r.value.toFixed(3), r.unit].join(',')
-      ),
-    ]
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `pedal-${workSide}-${Date.now()}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+      if (issues.length) {
+        setGuard(`${issues.join('；')}，请先完成连接。`)
+        return
+      }
+      setGuard(null)
+      for (const s of selectedSides) {
+        await actions.pedalSelect(s)
+        await actions.pedalStart(s)
+        setPhase(s, 'leveling')
+        forceHistory.current[s] = []
+        setAvgForce((prev) => ({ ...prev, [s]: null }))
+      }
+    } else {
+      for (const s of runningSelected) {
+        await actions.pedalStop(s)
+        setPhase(s, 'idle')
+        await persistSession(s)
+      }
+    }
+  })
 
   const clearAll = () => {
     clearRecords()
     clearTrend()
+    setSnapshots({ A: emptySnapshot(), B: emptySnapshot() })
+    setAvgForce({ A: null, B: null })
+    forceHistory.current = { A: [], B: [] }
+    savedCountRef.current = { A: 0, B: 0 }
   }
 
-  const rowBtn = 'h-6 min-w-[42px] px-2 rounded-md border border-[rgba(15,80,120,.18)] bg-[#eef5fa] text-[10.5px] font-bold text-slate-600 shadow-sm hover:bg-white hover:text-[#0891b2]'
-  const rowBtnClear = 'h-6 min-w-[42px] px-2 rounded-md border border-[rgba(15,80,120,.14)] bg-white/85 text-[10.5px] font-bold text-slate-500 hover:border-red-200 hover:text-red-600'
+  const visibleRecords = recordFilter === 'ALL' ? records : records.filter((r) => r.side === recordFilter)
+  const runLabel =
+    selectedSides.length === 0
+      ? t9n('请先选择测试对象')
+      : runningSelected.length > 0
+        ? t9n('停止测试')
+        : `${t9n('开始测试')} · ${selectedSides.join(' + ')}`
 
   return (
-    <div className="h-full flex flex-col gap-2 p-3 overflow-hidden">
+    <div className="flex h-full flex-col gap-2 overflow-hidden p-3">
       {error && (
-        <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-red-50/80 border border-red-200 text-red-700 text-[12px] font-label-bold">
+        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50/80 px-3 py-1.5 text-[12px] font-label-bold text-red-700">
           <span>{error}</span>
           <button onClick={actions.clearError} className="material-symbols-outlined text-[16px]">close</button>
         </div>
       )}
       {guard && (
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[12px] font-label-bold">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[12px] font-label-bold text-amber-800">
           <span className="material-symbols-outlined text-[17px]">warning</span>
           {guard}
-          <button onClick={() => setGuard(null)} className="material-symbols-outlined text-[16px] ml-auto">close</button>
+          <button onClick={() => setGuard(null)} className="material-symbols-outlined ml-auto text-[16px]">close</button>
         </div>
       )}
-      {fault && (
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[12px] font-label-bold">
+      {faultSides.length > 0 && (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[12px] font-label-bold text-amber-800">
           <span className="material-symbols-outlined text-[17px]">warning</span>
           {t9n('设备处于故障态：运动命令被拒绝，请先点击「故障复位」')}
-          <button
-            onClick={() => run(() => actions.resetFault(workSide))}
-            disabled={!connected || busy}
-            className="glass-btn !h-7 !px-3 !text-[11px] ml-auto"
-          >
-            {t9n('故障复位')}
-          </button>
+          <div className="ml-auto flex items-center gap-1.5">
+            {faultSides.map((s) => (
+              <button
+                key={s}
+                onClick={() => run(() => actions.resetFault(s))}
+                disabled={!view[s].connected || busy}
+                className="glass-btn !h-7 !px-3 !text-[11px]"
+              >
+                {s} · {t9n('故障复位')}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
       {/* 命令条 */}
-      <div className="flex items-center gap-2 flex-shrink-0">
-        <h1 className="text-[21px] font-black text-primary whitespace-nowrap">{t9n('踏板测试')}</h1>
-        <span className="px-2 py-0.5 rounded-full bg-[#0891b2]/8 border border-[#0891b2]/20 text-[9px] font-extrabold text-[#0891b2]">
+      <div className="flex flex-shrink-0 items-center gap-2">
+        <h1 className="whitespace-nowrap text-[21px] font-black text-primary">{t9n('踏板测试')}</h1>
+        <span className="rounded-full border border-[#0891b2]/20 bg-[#0891b2]/8 px-2 py-0.5 text-[9px] font-extrabold text-[#0891b2]">
           {t9n('生产检测')}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
@@ -266,7 +739,7 @@ export default function PedalTestPage() {
             {t9n('蓝牙模块联结')}
           </button>
           <div className="flex items-center gap-1.5">
-            {(['A', 'B'] as const).map((s) => {
+            {SIDES.map((s) => {
               const on = forceStates[s].isConnected
               return (
                 <span
@@ -286,291 +759,172 @@ export default function PedalTestPage() {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-[minmax(300px,.82fr)_minmax(0,1.4fr)] gap-3">
-        {/* 左：测量 + 电机 */}
-        <section className="glass-panel min-h-0 flex flex-col">
-          <div className="glass-panel-header">
-            {t9n('踏板')} {workSide} · {t9n('数据面板')}
-            <div className="ml-2 flex overflow-hidden rounded-md border border-[rgba(15,80,120,.14)] bg-white/55 font-normal normal-case tracking-normal">
-              {(['A', 'B'] as const).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => handleSideChange(s)}
-                  disabled={!boards[s].is_connected || busy}
-                  className={`h-6 px-2.5 text-[10.5px] font-bold ${
-                    workSide === s ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)] text-white' : 'text-slate-500'
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-            <span className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
-              <span className={`led ${forceCh.isConnected ? 'on' : ''}`} />
-              <span className="font-label-sm text-slate-500">
-                {forceCh.isConnected ? forceCh.deviceName : t9n('力值模块未连接')}
-              </span>
-            </span>
-          </div>
-          <div className="no-scrollbar flex-[1.1] min-h-0 overflow-y-auto p-2 flex flex-col justify-between gap-1">
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-                <span className="k">{t9n('倾角 X')} <em>°</em></span>
-                <span className="v">{fmtNum(tiltX, 3)}</span>
-              </div>
-              <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-                <span className="k">{t9n('倾角 Y')} <em>°</em></span>
-                <span className="v">{fmtNum(tiltY, 3)}</span>
-              </div>
-            </div>
+      {/* 三行三列：A 行 / B 行 / 记录 + 测试操作 */}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(258px,0.86fr)_minmax(292px,1fr)_minmax(0,1.32fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.62fr)] gap-2.5">
+        {SIDES.map((s) => (
+          <Fragment key={s}>
+            <DataPanel
+              v={view[s]}
+              selected={selected[s]}
+              t={t9n}
+              onRecord={(field) => recordField(s, field)}
+              onClearField={(field) => clearField(s, field)}
+              onZero={() => run(() => actions.pedalZero(s))}
+              onClearForce={() => clearForce(s)}
+            />
+            <ControlPanel
+              v={view[s]}
+              busy={busy}
+              t={t9n}
+              onParam={(key, value) => setParam(s, key, value)}
+              onMotorMove={() => run(async () => {
+                const angle = Number(sides[s].params.setAngle)
+                if (!Number.isFinite(angle)) throw new Error(t9n('目标角度无效'))
+                await actions.motorMove(s, angle)
+              })}
+              onLevel={() => run(() => actions.pedalLevel(s))}
+              onSetPushDist={() => applyPushDist(s)}
+              onPushStart={() => run(() => actions.pedalPushStart(s))}
+              onPushStop={() => run(() => actions.pedalPushStop(s))}
+              onPushHome={() => run(() => actions.motorHome(s === 'A' ? 'PUSH_A' : 'PUSH_B'))}
+            />
+            <TrendPanel v={view[s]} t={t9n} onZoom={() => setTrendSide(s)} />
+          </Fragment>
+        ))}
 
-            <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-              <span className="k">{t9n('垂直测距')} <em>mm</em></span>
-              <span className="v">{fmtNum(laser, 2)}</span>
-              <button onClick={() => run(() => actions.pedalZero(workSide))} disabled={!connected || busy} className={rowBtn}>
-                {t9n('清零')}
+        {/* 第三行左：本次记录（A/B 合并 + 按侧筛选） */}
+        <section className="glass-panel col-span-2 flex min-h-0 flex-col">
+          <div className="glass-panel-header !py-2">
+            <span>{t9n('本次记录')}</span>
+            <span className="text-[9px] font-normal normal-case tracking-normal text-slate-400">{t9n('A / B 合并')}</span>
+            <div className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
+              <div className="flex overflow-hidden rounded-md border border-[rgba(15,80,120,.14)] bg-white/55">
+                {(['ALL', 'A', 'B'] as const).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setRecordFilter(f)}
+                    className={`h-6 px-2.5 text-[10px] font-bold ${
+                      recordFilter === f ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)] text-white' : 'text-slate-500'
+                    }`}
+                  >
+                    {f === 'ALL' ? t9n('全部') : f}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[9.5px] text-slate-400">{visibleRecords.length} {t9n('条')}</span>
+              <button onClick={clearAll} disabled={records.length === 0} className="glass-btn !h-6 !px-2 !text-[10px]">
+                {t9n('清空')}
               </button>
             </div>
-            <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-              <span className="k">{t9n('起始高度')} <em>mm</em></span>
-              <span className="v">{fmtNum(snap.startH, 2)}</span>
-              <button onClick={() => recordField('startH')} disabled={!connected} className={rowBtn}>{t9n('记录')}</button>
-              <button onClick={() => setField(workSide, 'startH', null)} disabled={!connected} className={rowBtnClear}>{t9n('清除')}</button>
-            </div>
-            <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-              <span className="k">{t9n('终末高度')} <em>mm</em></span>
-              <span className="v">{fmtNum(snap.endH, 2)}</span>
-              <button onClick={() => recordField('endH')} disabled={!connected} className={rowBtn}>{t9n('记录')}</button>
-              <button onClick={() => setField(workSide, 'endH', null)} disabled={!connected} className={rowBtnClear}>{t9n('清除')}</button>
-            </div>
-            <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-              <span className="k">{t9n('高度差')} <em>mm</em></span>
-              <span className="v cyan">{fmtNum(heightDiff, 2)}</span>
-              <button onClick={() => recordField('heightDiff')} disabled={!connected} className={rowBtn}>{t9n('记录')}</button>
-              <button
-                onClick={() => { setField(workSide, 'startH', null); setField(workSide, 'endH', null) }}
-                disabled={!connected}
-                className={rowBtnClear}
-              >
-                {t9n('清除')}
-              </button>
-            </div>
-            <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-              <span className="k">{t9n('实时力值')} <em>N</em></span>
-              <span className="v cyan">{fmtNum(forceLive, 2)}</span>
-              <button onClick={() => recordField('force')} disabled={!forceCh.isConnected} className={rowBtn}>{t9n('记录')}</button>
-              <button disabled className={rowBtnClear}>{t9n('清除')}</button>
-            </div>
-            <div className="flex max-h-[40px] flex-1 gap-1">
-              <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-                <span className="k">{t9n('最大力值')} <em>N</em></span>
-                <span className="v">{fmtNum(forceMax, 2)}</span>
-              </div>
-              <div className="flex-1 glass-row !min-h-[30px] !py-0.5 !max-h-[40px]">
-                <span className="k">{t9n('均匀力值')} <em>N</em></span>
-                <span className="v">{fmtNum(avgForce, 2)}</span>
-              </div>
-            </div>
-
           </div>
-
-          {/* 电机控制固定在左侧面板底部：数据滚动不会把它顶走或遮住 */}
-          <div className="relative flex flex-[0.9] min-h-0 flex-col overflow-hidden border-t border-[rgba(15,80,120,.10)] bg-white/55 shadow-[0_-8px_20px_rgba(31,86,130,.05)]">
-            <div className="flex shrink-0 items-center gap-2 px-3 py-2">
-              <span className="material-symbols-outlined text-[15px] text-[#0891b2]">precision_manufacturing</span>
-              <span className="text-[10.5px] font-bold tracking-wider text-slate-600">{t9n('电机控制部分')}</span>
-              <span className="ml-auto rounded-full border border-white/90 bg-white/50 px-2 py-0.5 text-[8.5px] font-medium text-slate-400" title={t9n('命令仅发往目标板')}>
-                {t9n('需总使能 · 急停后复位')}
-              </span>
+          <div className="flex min-h-0 flex-1 flex-col px-2 pb-1.5">
+            <div className="grid grid-cols-[64px_32px_minmax(70px,1fr)_minmax(88px,1fr)_minmax(84px,1.1fr)_20px] gap-2 border-b border-[rgba(15,80,120,.08)] px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+              <span>{t9n('时间')}</span>
+              <span>{t9n('侧')}</span>
+              <span>{t9n('记录项')}</span>
+              <span className="text-right">{t9n('数值')}</span>
+              <span>{t9n('遥测快照')}</span>
+              <span />
             </div>
-
-            <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-[rgba(15,80,120,.07)] p-2.5">
-              <div className="grid h-full min-h-0 flex-1 grid-cols-1 content-center gap-x-2 gap-y-1 xl:grid-cols-[70px_minmax(0,1fr)] xl:grid-rows-2 xl:gap-y-2">
-                <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
-                  <span className="material-symbols-outlined text-[14px] text-[#0891b2]">tune</span>
-                  {t9n('调平电机')}
-                </span>
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <div className="relative shrink-0">
-                    <input
-                      value={work.params.setAngle}
-                      onChange={(e) => setParam(workSide, 'setAngle', e.target.value)}
-                      className="pedal-ctrl-input w-[84px] !pr-6 text-center"
-                      inputMode="decimal"
-                      title={t9n('目标角度 °')}
-                    />
-                    <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">°</span>
-                  </div>
-                  <button
-                    onClick={() => run(async () => {
-                      const angle = Number(work.params.setAngle)
-                      if (!Number.isFinite(angle)) throw new Error(t9n('目标角度无效'))
-                      await actions.motorMove(workSide, angle)
-                    })}
-                    disabled={!connected || busy}
-                    className="pedal-ctrl-btn"
-                  >
-                    {t9n('启动')}
-                  </button>
-                  <button onClick={() => run(() => actions.pedalLevel(workSide))} disabled={!connected || busy} className="pedal-ctrl-btn">
-                    {t9n('调平补偿')}
-                  </button>
-                </div>
-
-                <span className="flex items-center gap-1 text-[10.5px] font-bold text-slate-500">
-                  <span className="material-symbols-outlined text-[14px] text-[#0891b2]">south</span>
-                  {t9n('加载电机')}
-                </span>
-                <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-                  <div className="relative shrink-0">
-                    <input
-                      value={work.params.pushDist}
-                      onChange={(e) => setParam(workSide, 'pushDist', e.target.value)}
-                      disabled={!connected}
-                      className="pedal-ctrl-input w-[76px] !pr-7 text-center"
-                      inputMode="decimal"
-                      placeholder="mm"
-                      title={t9n('推出距离 0–500 mm')}
-                    />
-                    <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[9px] text-slate-400">mm</span>
-                  </div>
-                  <button
-                    onClick={applyPushDist}
-                    disabled={!connected || busy}
-                    className="pedal-ctrl-btn !px-1.5 !text-[10.5px]"
-                    title={t9n('推出距离 0–500 mm')}
-                  >
-                    {t9n('设置推出距离')}
-                  </button>
-                  <button onClick={() => run(() => actions.pedalPushStart(workSide))} disabled={!connected || busy} className="glass-btn primary !h-9 !px-2 !text-[10.5px]">
-                    {t9n('启动加载')}
-                  </button>
-                  <button
-                    onClick={() => run(() => actions.pedalPushStop(workSide))}
-                    disabled={!connected || busy}
-                    className="pedal-ctrl-btn !border-amber-200 !bg-amber-50 !px-1.5 !text-[10.5px] !text-amber-700"
-                  >
-                    {t9n('停止推出')}
-                  </button>
-                  <button onClick={() => run(() => actions.motorHome(workSide === 'A' ? 'PUSH_A' : 'PUSH_B'))} disabled={!connected || busy} className="pedal-ctrl-btn !px-1.5 !text-[10.5px]">
-                    {t9n('推杆回零')}
-                  </button>
-                </div>
-              </div>
-
-            </div>
-          </div>
-        </section>
-
-        {/* 右：图表 + 本次记录 */}
-        <div className="min-h-0 flex flex-col gap-3">
-          <section className="glass-panel flex-1 min-h-0 flex flex-col">
-            <div className="glass-panel-header">
-              {t9n('图表 A')}
-              <div className="ml-auto flex items-center gap-1.5 normal-case tracking-normal font-normal">
-                <button onClick={() => setChartTab('trend')} className={`glass-btn !h-7 !px-2.5 !text-[11px] ${chartTab === 'trend' ? 'primary' : ''}`}>{t9n('趋势')}</button>
-                <button onClick={() => setChartTab('events')} className={`glass-btn !h-7 !px-2.5 !text-[11px] ${chartTab === 'events' ? 'primary' : ''}`}>
-                  {t9n('事件')}
-                  {events.length > 0 && <span className="ml-1 px-1.5 rounded-full bg-[#e11d48] text-white text-[10px]">{events.length}</span>}
-                </button>
-                <button onClick={chartTab === 'trend' ? clearTrend : clearEvents} className="glass-btn !h-7 !px-2.5 !text-[11px]">{t9n('清空')}</button>
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 p-2">
-              {chartTab === 'trend' ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#c9d8e6" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis yAxisId="tilt" tick={{ fontSize: 11 }} domain={[-2, 2]} unit="°" />
-                    <YAxis yAxisId="pedal" orientation="right" tick={{ fontSize: 11 }} unit="mm" />
-                    <Tooltip contentStyle={{ fontSize: 12 }} formatter={(v, name) => (v === null || v === undefined ? ['--', String(name)] : [v, String(name)]) as [string, string]} />
-                    <Legend wrapperStyle={{ fontSize: 12 }} />
-                    <Line yAxisId="tilt" type="monotone" dataKey="tilt_y" name={t9n('倾角 Y °')} stroke="#0891b2" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
-                    <Line yAxisId="tilt" type="monotone" dataKey="tilt_x" name={t9n('倾角 X °')} stroke="#7c3aed" dot={false} isAnimationActive={false} connectNulls={false} />
-                    <Line yAxisId="pedal" type="monotone" dataKey="pedal_mm" name={t9n('推杆 mm')} stroke="#d97706" dot={false} isAnimationActive={false} connectNulls={false} />
-                  </LineChart>
-                </ResponsiveContainer>
+            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+              {visibleRecords.length === 0 ? (
+                <div className="py-6 text-center text-[11px] text-slate-400">{t9n('暂无记录')}</div>
               ) : (
-                <EventTimeline events={events} />
-              )}
-            </div>
-          </section>
-
-          <section className="glass-panel flex-shrink-0 h-[186px] flex flex-col">
-            <div className="glass-panel-header">
-              {t9n('本次记录')}
-              <span className="ml-auto flex items-center gap-2 font-normal normal-case tracking-normal">
-                <span className="font-label-sm text-slate-500">{records.length} {t9n('条')}</span>
-                <button
-                  onClick={() => { clearRecords(); actions.pedalClear(workSide).catch(() => {}) }}
-                  disabled={records.length === 0}
-                  className="glass-btn !h-7 !px-2.5 !text-[11px]"
-                >
-                  {t9n('清空')}
-                </button>
-              </span>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-1.5">
-              {records.length === 0 ? (
-                <div className="text-center text-slate-400 text-[11px] py-6">{t9n('暂无记录')}</div>
-              ) : (
-                records.map((r) => (
-                  <div key={r.index} className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-white/50 text-[10.5px] text-slate-600">
+                visibleRecords.map((r) => (
+                  <div
+                    key={r.index}
+                    className="grid grid-cols-[64px_32px_minmax(70px,1fr)_minmax(88px,1fr)_minmax(84px,1.1fr)_20px] items-center gap-2 rounded-md px-2 py-[5px] text-[10.5px] text-slate-600 hover:bg-white/50"
+                  >
                     <span className="font-mono text-[9px] text-slate-400">{r.timestamp}</span>
-                    <span className="font-bold text-[#0891b2]">[{r.side}]</span>
+                    <span
+                      className={`inline-flex h-[15px] w-[15px] items-center justify-center rounded text-[9px] font-black text-white ${
+                        r.side === 'A' ? 'bg-[#0891b2]' : r.side === 'B' ? 'bg-[#7c3aed]' : 'bg-slate-400'
+                      }`}
+                    >
+                      {r.side}
+                    </span>
                     <span className="truncate">{t9n(r.key)}</span>
-                    <span className="ml-auto font-mono font-bold text-slate-700">
+                    <span className="text-right font-mono font-bold text-slate-700">
                       {r.value === null ? '--' : `${r.value.toFixed(3)} ${r.unit}`}
                     </span>
-                    <button onClick={() => removeRecord(r.index)} className="material-symbols-outlined text-[14px] text-slate-400 hover:text-red-600">close</button>
+                    <span className="truncate font-mono text-[9px] text-slate-400">{recordSource(r)}</span>
+                    <button onClick={() => removeRecord(r.index)} className="material-symbols-outlined text-[14px] text-slate-300 hover:text-red-600">
+                      close
+                    </button>
                   </div>
                 ))
               )}
             </div>
-          </section>
-        </div>
-      </div>
+          </div>
+        </section>
 
-      <div className="flex-shrink-0 h-[30px] flex items-center gap-2 px-3 rounded-lg border border-white/90 bg-white/55 text-[11px] text-slate-500">
-        <span>Info:</span>
-        <b className="text-[#0891b2]">
-          {workSide} {t9n('侧')} · {t9n(PHASE_TEXT[work.phase])} · {t9n('心跳')} {board.last_pong || '--'}
-        </b>
-        <span className="ml-auto">{t9n('已记录')} {records.length} {t9n('条')}</span>
-      </div>
-
-      <div className="flex-shrink-0 flex items-center gap-2 pt-1">
-        <button
-          onClick={toggleTest}
-          disabled={busy || fault}
-          className={`glass-action flex-1 !h-[50px] !text-[15px] ${work.phase !== 'idle' ? 'danger' : 'primary'}`}
-        >
-          {work.phase === 'idle' ? t9n('开始测试') : t9n('停止测试')}
-        </button>
-        <button
-          onClick={() => addRecord({
-            timestamp: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-            side: workSide,
-            key: '遥测快照',
-            value: forceLive,
-            unit: 'N',
-            ...telemetrySnapshot(),
-          })}
-          disabled={!ready}
-          className="glass-action !h-[50px] min-w-[88px]"
-        >
-          {t9n('记录')}
-        </button>
-        <button onClick={exportCsv} disabled={records.length === 0} className="glass-action !h-[50px] min-w-[88px]">
-          {t9n('导出')}
-        </button>
-        <button onClick={clearAll} className="glass-action !h-[50px] min-w-[88px]">
-          {t9n('清空')}
-        </button>
+        {/* 第三行右：测试操作（多选） */}
+        <section className="glass-panel flex min-h-0 flex-col">
+          <div className="glass-panel-header !py-2">
+            <span>{t9n('测试操作')}</span>
+            <span className="ml-auto flex items-center gap-1.5 font-normal normal-case tracking-normal">
+              <span className={`led ${onlineCount === 2 ? 'on' : onlineCount === 1 ? 'warn' : ''}`} />
+              <span className="text-[9.5px] text-slate-500">{t9n(onlineText)}</span>
+            </span>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 p-2.5">
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[10.5px] font-bold text-slate-500">
+                {t9n('测试对象')}
+                <em className="ml-1 not-italic text-[9px] font-normal text-slate-400">{t9n('可多选')}</em>
+              </span>
+              <div className="flex flex-1 overflow-hidden rounded-lg border border-[rgba(15,80,120,.14)] bg-white/55">
+                {SIDES.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => toggleSelected(s)}
+                    aria-pressed={selected[s]}
+                    className={`h-8 flex-1 text-[11.5px] font-bold transition-colors ${
+                      selected[s]
+                        ? s === 'A'
+                          ? 'bg-[linear-gradient(135deg,#0891b2,#2563eb)] text-white'
+                          : 'bg-[linear-gradient(135deg,#7c3aed,#a855f7)] text-white'
+                        : 'text-slate-500 hover:bg-white/70'
+                    }`}
+                  >
+                    {t9n(s === 'A' ? '踏板 A' : '踏板 B')}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-stretch gap-2">
+              <button
+                onClick={toggleTest}
+                disabled={busy || selectedSides.length === 0 || selectedFault}
+                className={`glass-action flex-1 !h-[42px] !px-3 !text-[13.5px] ${
+                  runningSelected.length > 0 ? 'danger' : 'primary'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  {runningSelected.length > 0 ? 'stop' : 'play_arrow'}
+                </span>
+                {runLabel}
+              </button>
+              <button onClick={clearAll} className="glass-action !h-[42px] !px-3 !text-[12px]">
+                {t9n('清空')}
+              </button>
+            </div>
+            <div className="flex items-start gap-1.5 rounded-lg bg-[#0891b2]/6 px-2 py-1.5 text-[9.5px] leading-relaxed text-slate-500">
+              <span className="material-symbols-outlined text-[13px] text-[#0891b2]">info</span>
+              <span>{t9n('仅选中的踏板区域可记录；开始/停止按所选踏板执行，清空为全局操作。')}</span>
+            </div>
+          </div>
+        </section>
       </div>
 
       <ForceModal open={forceModalOpen} onClose={() => setForceModalOpen(false)} />
+      <TrendModal
+        side={trendSide}
+        trend={trendSide ? trends[trendSide] : []}
+        events={events}
+        t={t9n}
+        onClose={() => setTrendSide(null)}
+      />
     </div>
   )
 }

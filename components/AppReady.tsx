@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect } from 'react'
+import { initAppSettings, getSetting, setSetting } from '@/lib/db/app-settings'
+import { hydrateAllStores } from '@/lib/store/hydrate'
 
 /**
- * 版本变化检测 key（localStorage）
+ * 版本变化检测 key（SQLite 设置表）
  * 启动时对比，如果版本号变了说明刚完成全量更新
  */
 const LAST_VERSION_KEY = 'xdesinhmi_last_version'
@@ -13,6 +15,14 @@ export default function AppReady() {
     const doStartup = async () => {
       // 检查是否在 Tauri 环境
       if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
+
+      // 先恢复 SQLite 中的本地设置（语言、用户、连接参数、设备参数等）
+      try {
+        await initAppSettings()
+        await hydrateAllStores()
+      } catch (err) {
+        console.warn('[AppReady] 设置恢复失败：', err)
+      }
 
       try {
         const { startupUpdateCheck } = await import('@/lib/updater')
@@ -62,8 +72,8 @@ export default function AppReady() {
       try {
         const { getVersion } = await import('@tauri-apps/api/app')
         const currentVersion = await getVersion()
-        const lastVersion = localStorage.getItem(LAST_VERSION_KEY)
-        localStorage.setItem(LAST_VERSION_KEY, currentVersion)
+        const lastVersion = getSetting(LAST_VERSION_KEY)
+        setSetting(LAST_VERSION_KEY, currentVersion)
 
         if (lastVersion && lastVersion !== currentVersion) {
           const { useUpdaterStore } = await import('@/lib/store/updater-store')

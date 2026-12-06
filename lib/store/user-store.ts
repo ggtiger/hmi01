@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { initAppSettings, getJsonSetting, setJsonSetting } from '@/lib/db/app-settings'
 
 /** 可授权功能（与左侧导航对应） */
 export type Permission = 'debug' | 'pedal' | 'steer' | 'records' | 'settings' | 'help'
@@ -39,23 +40,13 @@ function defaultUsers(): AppUser[] {
 
 function loadUsers(): AppUser[] {
   if (typeof window === 'undefined') return defaultUsers()
-  try {
-    const raw = localStorage.getItem(USERS_KEY)
-    if (!raw) return defaultUsers()
-    const parsed = JSON.parse(raw) as AppUser[]
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaultUsers()
-  } catch {
-    return defaultUsers()
-  }
+  const parsed = getJsonSetting<AppUser[]>(USERS_KEY, [])
+  return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaultUsers()
 }
 
 function saveUsers(users: AppUser[]) {
   if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(USERS_KEY, JSON.stringify(users))
-  } catch {
-    // 本地存储不可用时仅在本次会话生效
-  }
+  setJsonSetting(USERS_KEY, users)
 }
 
 interface UserState {
@@ -67,6 +58,8 @@ interface UserState {
   updateUser: (id: string, patch: Partial<Omit<AppUser, 'id'>>) => { ok: boolean; error?: string }
   deleteUser: (id: string) => { ok: boolean; error?: string }
   can: (perm: Permission) => boolean
+  /** 启动时从 SQLite 恢复用户列表 */
+  hydrateFromPersist: () => Promise<void>
 }
 
 export const useUserStore = create<UserState>((set, get) => ({
@@ -135,5 +128,10 @@ export const useUserStore = create<UserState>((set, get) => ({
   can: (perm) => {
     const u = get().currentUser
     return !!u && u.perms.includes(perm)
+  },
+
+  hydrateFromPersist: async () => {
+    await initAppSettings()
+    set({ users: loadUsers() })
   },
 }))

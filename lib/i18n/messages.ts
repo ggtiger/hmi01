@@ -82,6 +82,7 @@ export const EN: Record<string, string> = {
   'English（即将支持）': 'English',
 
   // ===== 模块 =====
+  '倾向角': 'Tilt Angle',
   '倾角模块': 'Tilt Module',
   '转向力模块': 'Steering Force',
   '加载模块 A': 'Load Module A',
@@ -96,6 +97,7 @@ export const EN: Record<string, string> = {
   '模块 A · 踏板 A 加载力': 'Module A · Pedal A Load',
   '模块 B · 踏板 B 加载力': 'Module B · Pedal B Load',
   '转向力 · 转盘力值': 'Steering Force · Wheel Torque',
+  '倾向角 · 转盘 X/Y': 'Tilt Angle · Steering X/Y',
   '倾角模块 · 转盘 X/Y': 'Tilt Module · Steering X/Y',
   '二路开关 · 加载控制': 'Dual Relay · Load Control',
   '未连接力值模块': 'Force module not connected',
@@ -150,6 +152,32 @@ export const EN: Record<string, string> = {
   '单位': 'Unit',
   '侧': 'Side',
   '序号': 'No.',
+  '实时记录': 'Live Data',
+  '控制': 'Control',
+  '状态图': 'Status Chart',
+  '运行正常': 'Normal',
+  '实时趋势': 'Live Trend',
+  '近 30s · 5 通道': 'Last 30s · 5 channels',
+  '放大': 'Expand',
+  '垂直间距': 'Vertical Gap',
+  '目标角度': 'Target Angle',
+  '推出距离': 'Push Distance',
+  'A / B 合并': 'A / B merged',
+  '全部': 'All',
+  '测试操作': 'Test Actions',
+  '测试对象': 'Test Target',
+  '可多选': 'multi-select',
+  '双板在线': 'Both boards online',
+  '单板在线': 'One board online',
+  '双板离线': 'Boards offline',
+  '请先选择测试对象': 'Select a test target first',
+  '仅选中的踏板区域可记录；开始/停止按所选踏板执行，清空为全局操作。':
+    'Only selected pedal panels can record; start/stop applies to the selected sides; clear is global.',
+  '命令仅发往': 'Commands are sent only to side',
+  '侧目标板；急停后需先完成故障复位。': " board; reset the fault after an E-stop.",
+  '完整趋势': 'Full Trend',
+  '事件记录': 'Event Log',
+  '等待遥测数据': 'Waiting for telemetry',
 
   // ===== 转盘测试页 =====
   '蓝牙采集': 'Bluetooth Acquisition',
@@ -213,6 +241,7 @@ export const EN: Record<string, string> = {
   // ===== ForceModal =====
   '模块 A（踏板 A 加载力）': 'Module A (Pedal A Load)',
   '模块 B（踏板 B 加载力）': 'Module B (Pedal B Load)',
+  '倾向角（转盘 X/Y）': 'Tilt Angle (Steering X/Y)',
   '倾角模块（转盘 X/Y）': 'Tilt Module (Steering X/Y)',
   '二路开关（加载控制）': 'Dual Relay (Load Control)',
   '转向力（转盘力值）': 'Steering Force (Wheel Torque)',
@@ -225,6 +254,18 @@ export const EN: Record<string, string> = {
   '连接': 'Connect',
   '断开': 'Disconnect',
   '重连': 'Reconnect',
+  '重连中': 'Reconnecting',
+  '重连中...': 'Reconnecting...',
+  '断线重连中': 'Reconnecting',
+  '重连失败': 'Reconnect failed',
+  '自动绑定': 'Auto-bind',
+  '一键连接': 'Connect All',
+  '按名称映射自动连接全部匹配设备': 'Auto-connect all name-matched devices',
+  '打开列表会自动扫描，点击「扫描」可手动刷新':
+    'The list scans automatically; click Scan to refresh',
+  '踏板A': 'Pedal A',
+  '踏板B': 'Pedal B',
+  '转向力': 'Steering Force',
   '初始连接': 'Connect',
   '手动调试': 'Manual Debug',
   '原始数据监视（全量显示收到的字节）': 'Raw monitor (show all received bytes)',
@@ -310,7 +351,7 @@ export const EN: Record<string, string> = {
   '图 片': '',
   '教学动画 / 图片': 'Tutorial animations / images',
   '校准步骤': 'Calibration steps',
-  '① 蓝牙模块联结：分别连接「倾角模块」与「转向力模块」；':
+  '① 蓝牙模块联结：分别连接「倾向角」与「转向力模块」；':
     '1) Connect the Tilt Module and Steering Force Module;',
   '② 空载清零：传感器不受力时点击「自由转角 · 清零」；':
     '2) At no load, click Zero under Free Angle;',
@@ -335,7 +376,7 @@ export const EN: Record<string, string> = {
   '均匀力值为最近采样的滑动平均': 'Uniform Force is a moving average of recent samples',
   '点击页面工具条「蓝牙模块联结」打开模块管理窗口。':
     'Click Bluetooth Modules in the toolbar to open module management.',
-  '扫描后选择设备并指定通道后连接：倾角模块、转向力模块、加载模块 A/B、二路开关。':
+  '扫描后选择设备并指定通道后连接：倾向角、转向力模块、加载模块 A/B、二路开关。':
     'Scan, pick a device, assign a channel and connect: tilt, steering force, load A/B, dual relay.',
   '连接状态以 LED 指示：绿色为已连接，灰色为未连接。':
     'Status is shown by LED: green connected, gray disconnected.',
@@ -425,7 +466,7 @@ export const EN: Record<string, string> = {
   '蓝牙模块管理': 'BLE module management',
   '导出 Excel：记录值 + 实时曲线两个 Sheet': 'Export Excel: records + live trend (2 sheets)',
   '清空趋势曲线与全部历史记录': 'Clear trend and all records',
-  '请先连接倾角模块与转向力模块（蓝牙模块联结）后开始测试':
+  '请先连接倾向角与转向力模块（蓝牙模块联结）后开始测试':
     'Connect the tilt and steering-force modules first',
   '倾角来源：Modbus RTU 10Hz 轮询；力值来源：转向力蓝牙模块':
     'Angle: Modbus RTU 10 Hz polling; Force: steering-force BLE',

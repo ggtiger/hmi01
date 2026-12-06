@@ -3,10 +3,14 @@
 import { create } from 'zustand'
 import { useCallback, useEffect } from 'react'
 import { EN } from './messages'
+import { initAppSettings, getSetting, setSetting } from '@/lib/db/app-settings'
 
 export type Locale = 'zh' | 'en'
 
 const STORAGE_KEY = 'xdesin-locale'
+
+/** 语言恢复只执行一次（异步） */
+let hydratePromise: Promise<void> | null = null
 
 interface I18nState {
   locale: Locale
@@ -19,11 +23,7 @@ export const useI18nStore = create<I18nState>((set, get) => ({
   locale: 'zh',
   hydrated: false,
   setLocale: (locale) => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, locale)
-    } catch {
-      // localStorage 不可用时仅本次会话生效
-    }
+    setSetting(STORAGE_KEY, locale)
     if (typeof document !== 'undefined') {
       document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
       document.title = translate(locale, '智能驾驶舱检测系统')
@@ -31,19 +31,17 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     set({ locale })
   },
   hydrate: () => {
-    if (get().hydrated) return
-    let locale: Locale = 'zh'
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY)
-      if (saved === 'en' || saved === 'zh') locale = saved
-    } catch {
-      // 忽略
-    }
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
-      document.title = translate(locale, '智能驾驶舱检测系统')
-    }
-    set({ locale, hydrated: true })
+    if (get().hydrated || hydratePromise) return
+    hydratePromise = (async () => {
+      await initAppSettings()
+      const saved = getSetting(STORAGE_KEY)
+      const locale: Locale = saved === 'en' || saved === 'zh' ? saved : 'zh'
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
+        document.title = translate(locale, '智能驾驶舱检测系统')
+      }
+      set({ locale, hydrated: true })
+    })()
   },
 }))
 
@@ -59,7 +57,7 @@ export function useT() {
   return useCallback((zh: string) => translate(locale, zh), [locale])
 }
 
-/** 应用启动时从 localStorage 恢复语言（放在布局中挂载一次） */
+/** 应用启动时从 SQLite 恢复语言（放在布局中挂载一次） */
 export function useLocaleHydration() {
   const hydrate = useI18nStore((s) => s.hydrate)
   useEffect(() => {

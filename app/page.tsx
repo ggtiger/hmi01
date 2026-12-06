@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useDevice, useForce } from '@/lib/comm'
+import { useDevice, useForce, mappedDeviceLabel } from '@/lib/comm'
 import type { BoardSide, ForceChannel } from '@/lib/comm/types'
 import { useAppStore } from '@/lib/store'
 import DebugConsole from '@/components/ui/DebugConsole'
@@ -11,7 +11,7 @@ import { useT } from '@/lib/i18n'
 
 /** 模块状态条目 */
 const MODULES: { ch: ForceChannel; name: string; sub: string }[] = [
-  { ch: 'STEER', name: '倾角模块', sub: '转盘 X/Y · Modbus 10Hz' },
+  { ch: 'STEER', name: '倾向角', sub: '转盘 X/Y · Modbus 10Hz' },
   { ch: 'TORQUE', name: '转向力模块', sub: '转盘力值 · 100ms' },
   { ch: 'A', name: '加载模块 A', sub: '踏板 A 加载力' },
   { ch: 'B', name: '加载模块 B', sub: '踏板 B 加载力' },
@@ -134,7 +134,7 @@ export default function MonitorPage() {
                       <div className="min-w-0">
                         <div className="font-label-bold text-[12px] text-on-surface">{t(m.name)}</div>
                         <div className="font-label-sm text-outline truncate">
-                          {st.isConnected ? st.deviceName || t(m.sub) : t(m.sub)}
+                          {st.isConnected ? mappedDeviceLabel(st.deviceName) || t(m.sub) : t(m.sub)}
                         </div>
                       </div>
                       <span className={`font-label-bold text-[11px] ml-auto ${st.isConnected ? 'text-emerald-700' : 'text-slate-400'}`}>

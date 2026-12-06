@@ -1,11 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForce } from '@/lib/comm'
 import type { ForceChannel, ForceDeviceInfo } from '@/lib/comm/types'
 import { FORCE_CHANNEL_LABELS } from '@/lib/comm/types'
 import { fmtNum } from '@/lib/comm/types'
+import { mappedDeviceLabel, matchDeviceName } from '@/lib/comm/device-name-map'
 import { useSettingsStore, channelForceN, forceCoefficient } from '@/lib/store'
+import { getJsonSetting, setJsonSetting } from '@/lib/db/app-settings'
 import { useT } from '@/lib/i18n'
 
 const CHANNELS: ForceChannel[] = ['A', 'B', 'STEER', 'SWITCH', 'TORQUE']
@@ -17,17 +19,13 @@ interface LastDevice {
 }
 
 function loadLastAddrs(): Partial<Record<ForceChannel, LastDevice>> {
-  try {
-    return JSON.parse(localStorage.getItem(LAST_ADDR_KEY) || '{}')
-  } catch {
-    return {}
-  }
+  return getJsonSetting<Partial<Record<ForceChannel, LastDevice>>>(LAST_ADDR_KEY, {})
 }
 
 function saveLastAddr(channel: ForceChannel, dev: LastDevice) {
   const addrs = loadLastAddrs()
   addrs[channel] = dev
-  localStorage.setItem(LAST_ADDR_KEY, JSON.stringify(addrs))
+  setJsonSetting(LAST_ADDR_KEY, addrs)
 }
 
 /** macOS 上地址全零，显示占位 */
@@ -60,26 +58,78 @@ export default function ForceModal({ open, onClose }: ForceModalProps) {
   const [lastAddrs, setLastAddrs] = useState<Partial<Record<ForceChannel, LastDevice>>>({})
   const [rawMonitor, setRawMonitor] = useState<Partial<Record<ForceChannel, boolean>>>({})
 
+  // 自动绑定需要读取「当前最新」通道状态（事件 100ms 更新，闭包里的 states 可能滞后）
+  const statesRef = useRef(states)
   useEffect(() => {
-    if (open) {
-      setLastAddrs(loadLastAddrs())
-      setDevices([])
-    }
-  }, [open])
+    statesRef.current = states
+  }, [states])
+
+  /** 扫描结果按名称映射自动绑定并连接（已连接/重连中的通道跳过） */
+  const autoBindDevices = useCallback(
+    async (list: ForceDeviceInfo[]) => {
+      const attempted = new Set<ForceChannel>()
+      // 同一台设备已连在其他通道时不再重复连接（BLE 外设通常只允许单连接）
+      const connectedIds = new Set(
+        Object.values(statesRef.current)
+          .filter((s) => s.isConnected && s.deviceAddress)
+          .map((s) => s.deviceAddress)
+      )
+      for (const d of list) {
+        const mapping = matchDeviceName(d.name)
+        if (!mapping || attempted.has(mapping.channel)) continue
+        attempted.add(mapping.channel)
+        if (connectedIds.has(d.id)) continue
+        const st = statesRef.current[mapping.channel]
+        if (st?.isConnected || st?.reconnecting) continue
+        setBusy(mapping.channel)
+        // 先记录设备：连接失败也能在通道卡上直接「重连」
+        saveLastAddr(mapping.channel, { id: d.id, name: d.name })
+        setLastAddrs(loadLastAddrs())
+        try {
+          await actions.connect(mapping.channel, d.id)
+        } catch {
+          /* 错误已由 useForce 记录，继续尝试其他映射设备 */
+        } finally {
+          setBusy((prev) => (prev === mapping.channel ? null : prev))
+        }
+      }
+      setBusy(null)
+    },
+    [actions]
+  )
+
+  const scanAndBind = useCallback(
+    async (autoConnect: boolean) => {
+      setScanning(true)
+      try {
+        const list = (await actions.scan()) ?? []
+        setDevices(list)
+        if (autoConnect && list.length > 0) await autoBindDevices(list)
+      } catch {
+        /* error 已记录 */
+      } finally {
+        setScanning(false)
+      }
+    },
+    [actions, autoBindDevices]
+  )
+
+  // 打开蓝牙列表：自动扫描一次，命中映射的设备自动绑定并连接
+  // 说明：不额外加「只跑一次」ref——Strict Mode 下首次 effect 会被 cleanup，
+  // 只保留第二次；scanAndBind 引用稳定，open 变化时才重新触发。
+  useEffect(() => {
+    if (!open) return
+    setLastAddrs(loadLastAddrs())
+    setDevices([])
+    const timer = window.setTimeout(() => {
+      void scanAndBind(true)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [open, scanAndBind])
 
   if (!open) return null
 
-  const handleScan = async () => {
-    setScanning(true)
-    try {
-      const list = await actions.scan()
-      setDevices(list ?? [])
-    } catch {
-      /* error 已记录 */
-    } finally {
-      setScanning(false)
-    }
-  }
+  const handleScan = () => scanAndBind(false)
 
   const handleConnect = async (channel: ForceChannel, deviceId: string, name: string) => {
     setBusy(channel)
@@ -141,14 +191,30 @@ export default function ForceModal({ open, onClose }: ForceModalProps) {
           {CHANNELS.map((ch) => {
             const st = states[ch]
             const isSteer = ch === 'STEER'
+            const reconnecting = st.reconnecting && !st.isConnected
+            const statusText = st.isConnected
+              ? `${t(mappedDeviceLabel(st.deviceName))} (${displayAddr(st.deviceAddress)})`
+              : reconnecting
+                ? `${t('断线重连中')} · ${st.reconnectAttempts}/5`
+                : st.reconnectError
+                  ? t('重连失败')
+                  : t('未连接')
             return (
               <div key={ch} className="rounded-[10px] border border-surface-variant overflow-hidden">
-                <div className={`flex items-center justify-between px-3 py-2 ${st.isConnected ? 'bg-emerald-50' : 'bg-slate-50'}`}>
+                <div className={`flex items-center justify-between px-3 py-2 ${st.isConnected ? 'bg-emerald-50' : reconnecting ? 'bg-amber-50' : 'bg-slate-50'}`}>
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${st.isConnected ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : 'bg-slate-300'}`} />
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
+                        st.isConnected
+                          ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                          : reconnecting
+                            ? 'bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)] animate-pulse'
+                            : 'bg-slate-300'
+                      }`}
+                    />
                     <span className="font-label-bold text-[13px] whitespace-nowrap">{t(FORCE_CHANNEL_LABELS[ch])}</span>
-                    <span className="font-label-sm text-outline truncate">
-                      {st.isConnected ? `${st.deviceName} (${displayAddr(st.deviceAddress)})` : t('未连接')}
+                    <span className={`font-label-sm truncate ${reconnecting ? 'text-amber-700' : 'text-outline'}`}>
+                      {statusText}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -216,18 +282,32 @@ export default function ForceModal({ open, onClose }: ForceModalProps) {
                           {t('断开')}
                         </button>
                       </>
+                    ) : reconnecting ? (
+                      <button
+                        disabled
+                        className="ui-action-btn !px-2 !py-0.5 !text-[11px] opacity-60"
+                      >
+                        {t('重连中...')}
+                      </button>
                     ) : lastAddrs[ch] ? (
                       <button
                         onClick={() => handleConnect(ch, lastAddrs[ch]!.id, lastAddrs[ch]!.name)}
                         disabled={busy === ch}
                         className="ui-action-btn !px-2 !py-0.5 !text-[11px]"
-                        title={`${t('重连上次设备')} ${lastAddrs[ch]!.name}`}
+                        title={`${t('重连上次设备')} ${mappedDeviceLabel(lastAddrs[ch]!.name)}`}
                       >
                         {busy === ch ? t('连接中...') : t('重连')}
                       </button>
                     ) : null}
                   </div>
                 </div>
+
+                {/* 自动重连失败提示（多次失败后不再后台重试，需人工检查设备） */}
+                {!st.isConnected && st.reconnectError && (
+                  <div className="px-3 py-1.5 border-t border-red-200 bg-red-50 text-[11.5px] text-red-700">
+                    {st.reconnectError}
+                  </div>
+                )}
 
                 {/* 诊断日志（TX/RX 帧内容，最近 8 条，完整显示） */}
                 {st.isConnected && debugInfo[ch] && debugInfo[ch]!.length > 0 && (
@@ -369,32 +449,54 @@ export default function ForceModal({ open, onClose }: ForceModalProps) {
                 <button onClick={handleScan} disabled={scanning} className="ui-action-btn !px-3 !py-0.5 !text-[12px]">
                   {scanning ? t('扫描中...') : t('扫描')}
                 </button>
+                <button
+                  onClick={() => scanAndBind(true)}
+                  disabled={scanning || busy !== null}
+                  className="ui-action-btn ui-action-btn-primary !px-3 !py-0.5 !text-[12px]"
+                  title={t('按名称映射自动连接全部匹配设备')}
+                >
+                  {t('一键连接')}
+                </button>
               </div>
             </div>
             <div className="max-h-48 overflow-y-auto">
               {devices.length === 0 && (
                 <div className="text-center text-outline font-label-sm py-6">
-                  {scanning ? t('正在扫描附近 BLE 设备...') : t('点击「扫描」查找力值模块')}
+                  {scanning ? t('正在扫描附近 BLE 设备...') : t('打开列表会自动扫描，点击「扫描」可手动刷新')}
                 </div>
               )}
-              {devices.map((d) => (
-                <div key={d.id} className="flex items-center justify-between px-3 py-1.5 border-t border-surface-variant hover:bg-slate-50">
-                  <div className="min-w-0">
-                    <div className="font-label-bold text-[13px] truncate">{d.name}</div>
-                    <div className="font-label-sm text-outline monospaced-data">
-                      {d.rssi != null ? `${d.rssi}dBm` : ''}
-                      {d.rssi != null && d.rssi < -80 ? ` · ${t('信号弱')}` : ''}
+              {devices.map((d) => {
+                const mapping = matchDeviceName(d.name)
+                const targetChannel = mapping?.channel ?? pickChannel
+                return (
+                  <div key={d.id} className="flex items-center justify-between px-3 py-1.5 border-t border-surface-variant hover:bg-slate-50">
+                    <div className="min-w-0">
+                      <div className="font-label-bold text-[13px] truncate flex items-center gap-1.5">
+                        <span className="truncate">{t(mappedDeviceLabel(d.name))}</span>
+                        {mapping && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700 flex-shrink-0">
+                            {t('自动绑定')} {mapping.channel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-label-sm text-outline monospaced-data truncate">
+                        {d.name}
+                        {d.rssi != null ? ` · ${d.rssi}dBm` : ''}
+                        {d.rssi != null && d.rssi < -80 ? ` · ${t('信号弱')}` : ''}
+                      </div>
                     </div>
+                    <button
+                      onClick={() => handleConnect(targetChannel, d.id, d.name)}
+                      disabled={busy !== null || states[targetChannel].reconnecting}
+                      className={`ui-action-btn !px-3 !py-0.5 !text-[12px] flex-shrink-0 ${
+                        mapping ? 'ui-action-btn-primary' : ''
+                      }`}
+                    >
+                      {t('连接到')} {targetChannel}
+                    </button>
                   </div>
-                  <button
-                    onClick={() => handleConnect(pickChannel, d.id, d.name)}
-                    disabled={busy !== null}
-                    className="ui-action-btn !px-3 !py-0.5 !text-[12px] flex-shrink-0"
-                  >
-                    {t('连接到')} {pickChannel}
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         </div>

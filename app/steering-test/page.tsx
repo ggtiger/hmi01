@@ -144,7 +144,7 @@ export default function SteeringTestPage() {
 
   const startTest = () => {
     if (!bleReady) {
-      setGuard('请先连接倾角模块与转向力模块，再开始测试。')
+      setGuard('请先连接倾向角与转向力模块，再开始测试。')
       return
     }
     setGuard(null)
@@ -253,7 +253,7 @@ export default function SteeringTestPage() {
           </button>
           <span className="flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(15,80,120,.14)] bg-white/55 px-2.5 text-[11.5px] text-slate-600">
             <span className={`led ${tiltConnected ? 'on' : ''}`} />
-            <b>{t('倾角模块')}</b>
+            <b>{t('倾向角')}</b>
             <span className={tiltConnected ? 'text-emerald-600' : 'text-slate-400'}>
               {tiltConnected ? t('已连接') : t('未连接')}
             </span>
@@ -416,7 +416,7 @@ export default function SteeringTestPage() {
       <div className="flex-shrink-0 h-[30px] flex items-center gap-2 px-3 rounded-lg border border-white/90 bg-white/55 text-[11px] text-slate-500">
         <span>Info:</span>
         <b className="text-[#0891b2]">
-          {t('倾角模块')} {tiltConnected ? t('已连接') : t('未连接')} · {t('转向力模块')} {torqueConnected ? t('已连接') : t('未连接')} · {testing ? t('测试中') : t('待机')}
+          {t('倾向角')} {tiltConnected ? t('已连接') : t('未连接')} · {t('转向力模块')} {torqueConnected ? t('已连接') : t('未连接')} · {testing ? t('测试中') : t('待机')}
         </b>
         <span className="ml-auto">{t('已记录')} {records.length} {t('条')}</span>
       </div>

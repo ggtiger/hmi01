@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   ForceChannel, ForceChannelState, ForceConnectionEvent, ForceDataEvent,
 } from './types';
-import { DEFAULT_FORCE_STATE } from './types';
+import { DEFAULT_FORCE_STATE, FORCE_CHANNEL_LABELS } from './types';
 import * as ForceService from './force-service';
 import { isMockForceEnabled } from './mock-force-flag';
 
@@ -104,7 +104,27 @@ export function useForce() {
           }));
         });
 
-        unlistenRefs.current = [unlistenData, unlistenConn, unlistenDebug, unlistenAngle, unlistenSwitch];
+        // 自动重连多次失败：前端弹提示（自动重连耗尽后不再后台重试）
+        const unlistenReconnectFailed = await subscribe<{
+          channel: ForceChannel;
+          attempts: number;
+          error: string;
+        }>('force-reconnect-failed', (event) => {
+          if (!mounted) return;
+          const { channel, attempts, error } = event.payload;
+          setError(
+            `蓝牙「${FORCE_CHANNEL_LABELS[channel] ?? channel}」自动重连 ${attempts} 次失败：${error}`
+          );
+        });
+
+        unlistenRefs.current = [
+          unlistenData,
+          unlistenConn,
+          unlistenDebug,
+          unlistenAngle,
+          unlistenSwitch,
+          unlistenReconnectFailed,
+        ];
 
         // 获取初始全通道状态
         const all = await ForceService.forceGetState().catch(() => null);

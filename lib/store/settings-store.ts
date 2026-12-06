@@ -1,46 +1,41 @@
 import { create } from 'zustand'
 import type { ForceChannelState } from '@/lib/comm/types'
+import {
+  initAppSettings,
+  getSetting,
+  setSetting,
+  getJsonSetting,
+  setJsonSetting,
+} from '@/lib/db/app-settings'
 
 const COEF_KEY = 'xdesin-force-coefficients'
 const AD_CAL_KEY = 'xdesin-force-ad-calibration'
 
-/** 力值校正系数：key = ForceChannel，value = 系数字符串（默认 1） */
-function loadCoefficients(): Record<string, string> {
-  if (typeof window === 'undefined') return {}
-  try {
-    return JSON.parse(localStorage.getItem(COEF_KEY) || '{}')
-  } catch {
-    return {}
-  }
-}
+/** 各设备参数的持久化 key */
+const PARAM_KEYS = {
+  reportHz: 'xdesin-settings-report-hz',
+  levelMethod: 'xdesin-settings-level-method',
+  pulsesPerMm: 'xdesin-settings-pulses-per-mm',
+  pushFeed: 'xdesin-settings-push-feed',
+  levelSpeed: 'xdesin-settings-level-speed',
+  levelTol: 'xdesin-settings-level-tol',
+  levelRatio: 'xdesin-settings-level-ratio',
+} as const
 
-function saveCoefficients(coefs: Record<string, string>) {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(COEF_KEY, JSON.stringify(coefs))
-  } catch { /* 忽略存储异常 */ }
+const DEFAULTS = {
+  reportHz: '10',
+  levelMethod: '1',
+  pulsesPerMm: '787.4',
+  pushFeed: '60',
+  levelSpeed: '120',
+  levelTol: '0.05',
+  levelRatio: '1.0',
 }
 
 /** AD 内码标定：zeroAd = 空载零点 AD，nPerAd = 每 AD 内码对应的牛顿数 */
 export interface AdCalibration {
   zeroAd: number
   nPerAd: number
-}
-
-function loadAdCalibration(): Record<string, AdCalibration> {
-  if (typeof window === 'undefined') return {}
-  try {
-    return JSON.parse(localStorage.getItem(AD_CAL_KEY) || '{}')
-  } catch {
-    return {}
-  }
-}
-
-function saveAdCalibration(cal: Record<string, AdCalibration>) {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(AD_CAL_KEY, JSON.stringify(cal))
-  } catch { /* 忽略存储异常 */ }
 }
 
 /** 读取通道校正系数（非法值回退 1） */
@@ -95,6 +90,8 @@ interface SettingsStore {
   forceCoefficients: Record<string, string>
   /** 力值 AD 内码标定（按通道） */
   adCalibration: Record<string, AdCalibration>
+  /** 是否已从 SQLite 恢复 */
+  hydrated: boolean
   setReportHz: (v: string) => void
   setLevelMethod: (v: string) => void
   setPulsesPerMm: (v: string) => void
@@ -107,28 +104,53 @@ interface SettingsStore {
   setAdZero: (channel: string, zeroAd: number) => void
   /** 设置完整 AD 标定 */
   setAdCalibration: (channel: string, cal: AdCalibration) => void
+  /** 启动时从 SQLite 恢复全部设置 */
+  hydrateFromPersist: () => Promise<void>
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
-  reportHz: '10',
-  levelMethod: '1',
-  pulsesPerMm: '787.4',
-  pushFeed: '60',
-  levelSpeed: '120',
-  levelTol: '0.05',
-  levelRatio: '1.0',
-  forceCoefficients: loadCoefficients(),
-  adCalibration: loadAdCalibration(),
-  setReportHz: (v) => set({ reportHz: v }),
-  setLevelMethod: (v) => set({ levelMethod: v }),
-  setPulsesPerMm: (v) => set({ pulsesPerMm: v }),
-  setPushFeed: (v) => set({ pushFeed: v }),
-  setLevelSpeed: (v) => set({ levelSpeed: v }),
-  setLevelTol: (v) => set({ levelTol: v }),
-  setLevelRatio: (v) => set({ levelRatio: v }),
+  reportHz: getSetting(PARAM_KEYS.reportHz) ?? DEFAULTS.reportHz,
+  levelMethod: getSetting(PARAM_KEYS.levelMethod) ?? DEFAULTS.levelMethod,
+  pulsesPerMm: getSetting(PARAM_KEYS.pulsesPerMm) ?? DEFAULTS.pulsesPerMm,
+  pushFeed: getSetting(PARAM_KEYS.pushFeed) ?? DEFAULTS.pushFeed,
+  levelSpeed: getSetting(PARAM_KEYS.levelSpeed) ?? DEFAULTS.levelSpeed,
+  levelTol: getSetting(PARAM_KEYS.levelTol) ?? DEFAULTS.levelTol,
+  levelRatio: getSetting(PARAM_KEYS.levelRatio) ?? DEFAULTS.levelRatio,
+  forceCoefficients: getJsonSetting<Record<string, string>>(COEF_KEY, {}),
+  adCalibration: getJsonSetting<Record<string, AdCalibration>>(AD_CAL_KEY, {}),
+  hydrated: false,
+
+  setReportHz: (v) => {
+    setSetting(PARAM_KEYS.reportHz, v)
+    set({ reportHz: v })
+  },
+  setLevelMethod: (v) => {
+    setSetting(PARAM_KEYS.levelMethod, v)
+    set({ levelMethod: v })
+  },
+  setPulsesPerMm: (v) => {
+    setSetting(PARAM_KEYS.pulsesPerMm, v)
+    set({ pulsesPerMm: v })
+  },
+  setPushFeed: (v) => {
+    setSetting(PARAM_KEYS.pushFeed, v)
+    set({ pushFeed: v })
+  },
+  setLevelSpeed: (v) => {
+    setSetting(PARAM_KEYS.levelSpeed, v)
+    set({ levelSpeed: v })
+  },
+  setLevelTol: (v) => {
+    setSetting(PARAM_KEYS.levelTol, v)
+    set({ levelTol: v })
+  },
+  setLevelRatio: (v) => {
+    setSetting(PARAM_KEYS.levelRatio, v)
+    set({ levelRatio: v })
+  },
   setForceCoefficient: (channel, v) => {
     const next = { ...get().forceCoefficients, [channel]: v }
-    saveCoefficients(next)
+    setJsonSetting(COEF_KEY, next)
     set({ forceCoefficients: next })
   },
   setAdZero: (channel, zeroAd) => {
@@ -137,12 +159,27 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       ...get().adCalibration,
       [channel]: { zeroAd, nPerAd: prev?.nPerAd ?? 0 },
     }
-    saveAdCalibration(next)
+    setJsonSetting(AD_CAL_KEY, next)
     set({ adCalibration: next })
   },
   setAdCalibration: (channel, cal) => {
     const next = { ...get().adCalibration, [channel]: cal }
-    saveAdCalibration(next)
+    setJsonSetting(AD_CAL_KEY, next)
     set({ adCalibration: next })
+  },
+  hydrateFromPersist: async () => {
+    await initAppSettings()
+    set({
+      reportHz: getSetting(PARAM_KEYS.reportHz) ?? DEFAULTS.reportHz,
+      levelMethod: getSetting(PARAM_KEYS.levelMethod) ?? DEFAULTS.levelMethod,
+      pulsesPerMm: getSetting(PARAM_KEYS.pulsesPerMm) ?? DEFAULTS.pulsesPerMm,
+      pushFeed: getSetting(PARAM_KEYS.pushFeed) ?? DEFAULTS.pushFeed,
+      levelSpeed: getSetting(PARAM_KEYS.levelSpeed) ?? DEFAULTS.levelSpeed,
+      levelTol: getSetting(PARAM_KEYS.levelTol) ?? DEFAULTS.levelTol,
+      levelRatio: getSetting(PARAM_KEYS.levelRatio) ?? DEFAULTS.levelRatio,
+      forceCoefficients: getJsonSetting<Record<string, string>>(COEF_KEY, {}),
+      adCalibration: getJsonSetting<Record<string, AdCalibration>>(AD_CAL_KEY, {}),
+      hydrated: true,
+    })
   },
 }))
