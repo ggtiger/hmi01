@@ -165,7 +165,32 @@ async function fetchLatestJsonWithRetry(maxRetries = 2): Promise<Record<string, 
 
 // ============ 全量更新（Tauri updater） ============
 
-export async function checkForUpdate(): Promise<UpdateInfo | null> {
+/** 给手动/启动检查加硬超时，避免网络异常时按钮永久停在「检查中」 */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      }
+    )
+  })
+}
+
+export function checkForUpdate(): Promise<UpdateInfo | null> {
+  return withTimeout(
+    checkForUpdateInner(),
+    20_000,
+    '更新检查超时（20 秒），请检查网络后重试'
+  )
+}
+
+async function checkForUpdateInner(): Promise<UpdateInfo | null> {
   if (!isTauri()) return null
 
   try {
