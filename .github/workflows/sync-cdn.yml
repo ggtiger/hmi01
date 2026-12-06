@@ -75,5 +75,5 @@ jobs:
           else
             CHANGES=$(git log -20 --pretty=format:'- %s' --no-merges | head -40 || true)
           fi
-          NOTES=$(printf '## 智能驾驶舱检测系统 %s\n\n### 变更\n%s\n\n### Windows\n- 下载 `.exe` 安装包进行首次安装/全量安装\n- 已内置 Tauri updater，可在应用内全量更新\n- server 支持增量热更新；无匹配增量时自动回退全量 server 包\n' "$TAG" "$CHANGES")
-          gh release edit "$TAG" --draft=false --title "智能驾驶舱检测系统 $TAG" --notes "$NOTES"
+          NOTES=$(printf '## 汽车智能驾驶舱踏板-方向盘性能检测系统 %s\n\n### 变更\n%s\n\n### Windows\n- 下载 `.exe` 安装包进行首次安装/全量安装\n- 已内置 Tauri updater，可在应用内全量更新\n- server 支持增量热更新；无匹配增量时自动回退全量 server 包\n' "$TAG" "$CHANGES")
+          gh release edit "$TAG" --draft=false --title "汽车智能驾驶舱踏板-方向盘性能检测系统 $TAG" --notes "$NOTES"
