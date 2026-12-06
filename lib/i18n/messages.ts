@@ -371,7 +371,8 @@ export const EN: Record<string, string> = {
     '4) Observe live/max/uniform force and Record as needed;',
   '⑤ 底部「开始测试 / 停止测试」控制调平与加载流程；':
     '5) Bottom Start/Stop controls leveling and loading;',
-  '⑥ 「导出」保存记录（CSV）。': '6) Export records (CSV).',
+  '⑥ 「导出 Excel」保存记录（含记录值与实时曲线）。':
+    '6) Export an Excel workbook with records and live trend.',
   '高度差 = 终末高度 − 起始高度': 'Height Diff = End Height − Start Height',
   '均匀力值为最近采样的滑动平均': 'Uniform Force is a moving average of recent samples',
   '点击页面工具条「蓝牙模块联结」打开模块管理窗口。':
@@ -475,6 +476,15 @@ export const EN: Record<string, string> = {
   '倾角 Y °': 'Tilt Y (°)',
   '推杆 mm': 'Push rod (mm)',
   '记录值': 'Records',
+  '记录列表': 'Record List',
+  '测量曲线': 'Measurement Chart',
+  '记录点数': 'Points',
+  '记录 #': 'Record #',
+  '推杆位置': 'Push Position',
+  '推杆位置 mm': 'Push position (mm)',
+  '导出中...': 'Exporting...',
+  '每条记录和全部记录均可导出 Excel，包含测量点明细与曲线。':
+    'Each record and all records can be exported to Excel with measurement details and charts.',
   '实时曲线': 'Live Trend',
   '倾角 X (°)': 'Tilt X (°)',
   '倾角 Y (°)': 'Tilt Y (°)',

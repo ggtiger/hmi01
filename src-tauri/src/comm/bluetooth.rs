@@ -13,6 +13,8 @@ use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::AppHandle;
@@ -282,13 +284,17 @@ impl ForceManager {
     }
 
     /// 连接实现（自由函数版本：自动重连任务只持有 Arc，不持有 &self）
-    async fn connect_inner(
+    ///
+    /// 返回装箱 Future：connect_inner → handle_connection_lost → reconnect_loop
+    /// → connect_inner 形成异步递归，不装箱时 rustc 会报 E0391 opaque 类型循环。
+    fn connect_inner<'a>(
         adapter_arc: Arc<Mutex<Option<Adapter>>>,
         channels_arc: Arc<Mutex<HashMap<String, ChannelInner>>>,
-        channel: &str,
-        device_id: &str,
+        channel: &'a str,
+        device_id: &'a str,
         app: AppHandle,
-    ) -> Result<(), String> {
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
         let channel = channel.to_string();
         let adapter = Self::ensure_adapter_impl(&adapter_arc).await?;
 
@@ -695,6 +701,7 @@ impl ForceManager {
         }
 
         Ok(())
+        })
     }
 
     /// STEER 波特率自动校准：确保 WCH 透传 UART 与传感器波特率一致

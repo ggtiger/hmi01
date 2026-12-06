@@ -14,6 +14,9 @@ import ForceModal from '@/components/ui/ForceModal'
 import { useT } from '@/lib/i18n'
 import { fmtNum } from '@/lib/comm/types'
 import { saveTestRecord } from '@/lib/db/test-records'
+import {
+  exportWorkbook, renderLineChartPng, type ChartSeries, type SheetSpec,
+} from '@/lib/export-excel'
 
 type Side = PedalSide
 const SIDES: Side[] = ['A', 'B']
@@ -686,6 +689,74 @@ export default function PedalTestPage() {
   }
 
   const visibleRecords = recordFilter === 'ALL' ? records : records.filter((r) => r.side === recordFilter)
+
+  /** 导出当前筛选记录 + A/B 实时曲线 */
+  const exportExcel = async () => {
+    const round = (v: number | null | undefined, digits = 3) =>
+      v === null || v === undefined || Number.isNaN(v) ? null : Number(v.toFixed(digits))
+
+    const sheets: SheetSpec[] = [
+      {
+        name: t9n('记录值'),
+        rows: [
+          ['#', '时间', '侧', '记录项', '值', '单位'].map(t9n),
+          ...visibleRecords.map((r) => [
+            r.index,
+            r.timestamp,
+            r.side,
+            t9n(r.key),
+            round(r.value),
+            r.unit,
+          ]),
+        ],
+      },
+    ]
+
+    for (const s of SIDES) {
+      const sideTrend = trends[s]
+      if (sideTrend.length === 0) continue
+      const series: ChartSeries[] = []
+      if (sideTrend.some((p) => p.tilt_x !== null)) {
+        series.push({
+          name: t9n('倾角 X (°)'),
+          color: '#041627',
+          values: sideTrend.map((p) => p.tilt_x),
+        })
+      }
+      if (sideTrend.some((p) => p.tilt_y !== null)) {
+        series.push({
+          name: t9n('倾角 Y (°)'),
+          color: '#8192a7',
+          values: sideTrend.map((p) => p.tilt_y),
+        })
+      }
+      const chartImage = sideTrend.length > 1 && series.length > 0
+        ? renderLineChartPng(sideTrend.map((p) => p.label), series)
+        : null
+      sheets.push({
+        name: `${t9n('实时曲线')} ${s}`,
+        chartImage: chartImage ?? undefined,
+        rows: [
+          ['时间', '倾角 X (°)', '倾角 Y (°)', '推杆位置 mm', '激光 mm', '实时力值 N'].map(t9n),
+          ...sideTrend.map((p) => [
+            p.label,
+            round(p.tilt_x),
+            round(p.tilt_y),
+            round(p.pedal_mm, 2),
+            round(p.laser_mm, 2),
+            round(p.force_n, 2),
+          ]),
+        ],
+      })
+    }
+
+    try {
+      await exportWorkbook(`pedal-${Date.now()}.xlsx`, sheets)
+    } catch (err) {
+      console.error('[Pedal] 导出 Excel 失败:', err)
+    }
+  }
+
   const runLabel =
     selectedSides.length === 0
       ? t9n('请先选择测试对象')
@@ -812,6 +883,13 @@ export default function PedalTestPage() {
                 ))}
               </div>
               <span className="text-[9.5px] text-slate-400">{visibleRecords.length} {t9n('条')}</span>
+              <button
+                onClick={exportExcel}
+                disabled={visibleRecords.length === 0 && trends.A.length === 0 && trends.B.length === 0}
+                className="glass-btn !h-6 !px-2 !text-[10px]"
+              >
+                {t9n('导出 Excel')}
+              </button>
               <button onClick={clearAll} disabled={records.length === 0} className="glass-btn !h-6 !px-2 !text-[10px]">
                 {t9n('清空')}
               </button>

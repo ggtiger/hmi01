@@ -1,30 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   getAllTestRecords, deleteTestRecord, type TestRecord,
 } from '@/lib/db/test-records'
+import { exportWorkbook, renderLineChartPng, type ChartSeries } from '@/lib/export-excel'
 import { useT, useI18nStore } from '@/lib/i18n'
 
-function recordToCsv(records: TestRecord[], t: (zh: string) => string): string {
-  const lines: string[] = ['#', '时间', '侧', '摘要', '记录点 JSON'].map((h) => t(h))
-  for (const r of records) {
-    lines.push([r.id, r.timestamp, r.side, r.summary, JSON.stringify(r.measureData)].join(','))
-  }
-  return lines.join('\n')
-}
-
-function downloadCsv(name: string, content: string) {
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-/** 数据记录（V6 原型）：卡片列表、展开明细、逐条/全部导出 */
+/** 数据记录（V6 原型）：卡片列表、展开明细、逐条/全部导出 Excel */
 export default function RecordsPage() {
   const t = useT()
   const locale = useI18nStore((s) => s.locale)
@@ -32,6 +15,7 @@ export default function RecordsPage() {
   const [expanded, setExpanded] = useState<number | null>(null)
   const [confirmId, setConfirmId] = useState<number | null>(null)
   const [available, setAvailable] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const refresh = async () => {
     try {
@@ -46,12 +30,101 @@ export default function RecordsPage() {
     refresh()
   }, [])
 
+  const exportRecordsExcel = useCallback(async (items: TestRecord[], filename: string) => {
+    if (items.length === 0 || exporting) return
+    setExporting(true)
+    try {
+      const round = (v: number | null | undefined, digits = 3) =>
+        v === null || v === undefined || Number.isNaN(v) ? null : Number(v.toFixed(digits))
+
+      const points = items.flatMap((r) =>
+        r.measureData.map((m) => ({
+          ...m,
+          recordId: r.id,
+          recordSide: r.side,
+        }))
+      )
+      const labels = points.map((p) => p.timestamp)
+
+      // 曲线优先使用倾角 X/Y；旧记录没有遥测快照时回退到记录值
+      const series: ChartSeries[] = []
+      if (points.some((p) => p.tilt_x !== null && p.tilt_x !== undefined)) {
+        series.push({
+          name: t('倾角 X (°)'),
+          color: '#041627',
+          values: points.map((p) => p.tilt_x ?? null),
+        })
+      }
+      if (points.some((p) => p.tilt_y !== null && p.tilt_y !== undefined)) {
+        series.push({
+          name: t('倾角 Y (°)'),
+          color: '#8192a7',
+          values: points.map((p) => p.tilt_y ?? null),
+        })
+      }
+      if (series.length === 0 && points.some((p) => p.value !== null)) {
+        series.push({
+          name: t('记录值'),
+          color: '#0891b2',
+          values: points.map((p) => p.value),
+        })
+      }
+      const chartImage = points.length > 1 && series.length > 0
+        ? renderLineChartPng(labels, series)
+        : null
+
+      await exportWorkbook(filename, [
+        {
+          name: t('记录列表'),
+          rows: [
+            ['#', '时间', '侧', '摘要', '记录点数'].map(t),
+            ...items.map((r) => [r.id, r.timestamp, r.side, r.summary, r.measureData.length]),
+          ],
+        },
+        {
+          name: t('记录值'),
+          rows: [
+            ['记录 #', '时间', '侧', '记录项', '值', '单位'].map(t),
+            ...points.map((p) => [
+              p.recordId,
+              p.timestamp,
+              p.recordSide,
+              t(p.key),
+              round(p.value),
+              p.unit,
+            ]),
+          ],
+        },
+        {
+          name: t('测量曲线'),
+          chartImage: chartImage ?? undefined,
+          rows: [
+            ['时间', '倾角 X (°)', '倾角 Y (°)', '激光 mm', '推杆位置', '校正角 °', '记录值'].map(t),
+            ...points.map((p) => [
+              p.timestamp,
+              round(p.tilt_x),
+              round(p.tilt_y),
+              round(p.laser, 1),
+              round(p.pedal_pos, 0),
+              round(p.ang_cor, 2),
+              round(p.value),
+            ]),
+          ],
+        },
+      ])
+    } catch (err) {
+      console.error('[Records] 导出 Excel 失败:', err)
+    } finally {
+      setExporting(false)
+    }
+  }, [exporting, t])
+
   const exportOne = (r: TestRecord) => {
-    downloadCsv(`test-record-${r.id}.csv`, recordToCsv([r], t))
+    exportRecordsExcel([r], `test-record-${r.id}.xlsx`)
   }
 
   const exportAll = () => {
-    downloadCsv(`test-records-${Date.now()}.csv`, recordToCsv(records, t))
+    exportRecordsExcel(records, `test-records-${Date.now()}.xlsx`)
   }
 
   return (
@@ -63,8 +136,12 @@ export default function RecordsPage() {
         </span>
         <div className="ml-auto flex items-center gap-1.5">
           <button onClick={refresh} className="glass-btn !h-9 !px-3 !text-[12px]">{t('刷新')}</button>
-          <button onClick={exportAll} disabled={records.length === 0} className="glass-btn primary !h-9 !px-3 !text-[12px]">
-            {t('导出全部')}
+          <button
+            onClick={exportAll}
+            disabled={records.length === 0 || exporting}
+            className="glass-btn primary !h-9 !px-3 !text-[12px]"
+          >
+            {exporting ? t('导出中...') : t('导出 Excel')}
           </button>
         </div>
       </div>
@@ -122,7 +199,14 @@ export default function RecordsPage() {
                     <button onClick={() => setExpanded(open ? null : r.id)} className="glass-btn !h-8 !px-3 !text-[11px]">
                       {open ? t('收起') : t('详情')}
                     </button>
-                    <button onClick={() => exportOne(r)} className="glass-btn !h-8 !px-3 !text-[11px]">{t('导出')}</button>
+                    <button
+                      onClick={() => exportOne(r)}
+                      disabled={exporting}
+                      className="glass-btn !h-8 !px-3 !text-[11px]"
+                      title={t('导出 Excel')}
+                    >
+                      {t('导出 Excel')}
+                    </button>
                     {confirmId === r.id ? (
                       <>
                         <button
